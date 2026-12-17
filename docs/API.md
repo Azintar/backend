@@ -77,6 +77,27 @@ All eight tool routes are registered in [src/tools.ts](../src/tools.ts), backed 
   - Request ([`src/tools.ts`](../src/tools.ts#L205-L210)): `notification` (UUID).
   - Response: `{ seen: true }`; `404` `{ code: "NotFound" }` when missing or wrong capability.
 
+## Status and retry matrix
+
+Errors are `{ code, copyKey, retryable, requestId }`. `retryable` says whether the same request may be sent again. It never means a new transaction should be prepared.
+
+| Status | `code` | `retryable` | Retry the same request | Prepare a new transaction |
+| --- | --- | --- | --- | --- |
+| `400` | `InvalidRequest` | `false` | No, fix the request | No |
+| `409` | `Conflict` | `false` | No, see below | Only after the recorded hash has a terminal result |
+| `409` | `WatchBusy` (watch rearm, no `retryable` field) | absent | Yes, once the lease ends, if the watch still exists | Not applicable |
+| `422` | specific, such as `Zero`, `ReviewMismatch`, `FaucetBusy` | `false` | Only after the named cause is gone | Yes, if the cause is in the transaction itself |
+| `429` | `RateLimited` | `true` | Yes, after `retry-after` | No |
+| `503` | `Unavailable` or a specific code (health returns `{ "status": "unavailable" }`) | `true` | Yes, with backoff | No |
+
+Retrying an idempotent submit: send the identical `signedXdr` again with the same `Idempotency-Key`. `POST /v1/exit/submit` records before it sends, so after a `429`, `503` or lost response the record may already exist. `POST /v1/setup/submit` is idempotent on the transaction hash and signed envelope.
+
+On a submit `409`, first read `GET /v1/transactions/{hash}?environment={environment}` (setup: `GET /v1/setup/transactions/{hash}`). If that hash is recorded, keep tracking it. If it is not, the key was used for different bytes, so send these bytes with a new key.
+
+Preparing a new transaction: do this only when the old one cannot succeed (it was rejected with `422` before being recorded, its tracked result is `failed`, or it expired unrecorded). It needs a new review, signature and `Idempotency-Key`. While the old result is unknown, a second transaction can spend twice.
+
+[`src/api-status.test.ts`](../src/api-status.test.ts) reproduces `400`, `409`, `422`, `429` and `503` through the error handler with a stubbed service. It has not been run. The submit guidance was read from `src/store.ts` and `src/setup.ts` and has not been reproduced against a database or testnet.
+
 ## Account not funded, asset unavailable and true zero
 
 `GET /v1/accounts/{owner}` (SDK `accountState`) keeps these cases apart. Check them in this order, and do not decide from `balanceRaw` alone.
