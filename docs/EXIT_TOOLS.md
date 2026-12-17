@@ -24,6 +24,8 @@ Readiness results carry `evaluatedLedger`, the ledger of the evaluated snapshot.
 
 An unavailable target plan adds a `reason` to the error body: `insufficient_shares`, `stale_input` or `route_unavailable`. `code`, `copyKey` and the status are unchanged.
 
+`GET /v1/migrations/routes` lists the enabled migration routes: the source epoch to quote, the destination epochs and the share decimals on each side. It reads the registry only and prepares no XDR.
+
 Every watch request requires `X-Watch-Key`, a client-generated 32-byte random capability encoded as 64 lowercase hexadecimal characters. Never put it in a URL, log or public artifact. The server stores SHA-256 of the capability. Correct IDs with incorrect capabilities receive the same missing result. An address is not an authorization credential. These capabilities grant access to watch data only and cannot move funds.
 
 `GET /v1/openapi.json` includes these routes. Readiness is an observation, not a liquidity reservation. Unknown data must remain unknown. A tested full flow is distinct from a mathematical maximum, future guaranteed execution or a fiat-value guarantee. Receiving-target planning currently uses one selected position.

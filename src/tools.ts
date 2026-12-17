@@ -49,6 +49,36 @@ export function planUnavailableReason(
     return "route_unavailable";
   return undefined;
 }
+/** Supported migration routes from the registry. Builds no transaction. */
+export function migrationRoutes(bundles: readonly DeploymentBundle[]) {
+  const enabled = bundles.filter((b) => b.enabled);
+  return enabled.flatMap((b) => {
+    const migration = b.migration;
+    if (!migration) return [];
+    return [
+      {
+        environment: b.environment,
+        source: {
+          epoch: b.epoch,
+          vaultName: b.vaultName,
+          shareDecimals: b.shareDecimals,
+        },
+        destination: {
+          epochs: enabled
+            .filter(
+              (d) =>
+                !d.migration &&
+                d.environment === b.environment &&
+                d.profile.vault.address === migration.destination.address,
+            )
+            .map((d) => d.epoch),
+          vaultName: migration.destinationName,
+          shareDecimals: migration.destinationShareDecimals,
+        },
+      },
+    ];
+  });
+}
 export function exitToolPaths() {
   const post = (summary: string, schema: z.ZodType) => ({
     post: {
@@ -98,6 +128,17 @@ export function exitToolPaths() {
       "Simulate a bounded partial cross-asset migration",
       common.extend({ sharesRaw: amountSchema }),
     ),
+    "/v1/migrations/routes": {
+      get: {
+        summary: "Read-only list of supported migration routes",
+        responses: {
+          "200": {
+            description:
+              "Source and destination epochs with their share decimals; no transaction is prepared",
+          },
+        },
+      },
+    },
     "/v1/watches": {
       ...post(
         "Create a seven-day opt-in in-app watch",
@@ -209,6 +250,9 @@ export async function registerExitTools(
       }
     },
   );
+  app.get("/v1/migrations/routes", async () => ({
+    routes: migrationRoutes(bundles),
+  }));
   app.post(
     "/v1/migrations/quote",
     { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } },

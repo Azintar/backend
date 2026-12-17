@@ -7,6 +7,7 @@ it("exposes all withdrawal planning, migration quote and watch routes in OpenAPI
     "/v1/withdrawals/readiness",
     "/v1/withdrawals/plan",
     "/v1/migrations/quote",
+    "/v1/migrations/routes",
     "/v1/watches",
     "/v1/watches/summary",
     "/v1/watches/{id}",
