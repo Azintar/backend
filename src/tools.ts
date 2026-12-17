@@ -8,7 +8,9 @@ import {
   planWithdrawal,
   quoteMigration,
   assert,
+  MierkhatError,
   type DeploymentBundle,
+  type WithdrawalReadiness,
 } from "@mierkhat/sdk";
 import type { Providers } from "./providers.js";
 import { WatchService } from "./watches.js";
@@ -20,6 +22,63 @@ const common = z
   })
   .strict();
 const capability = z.string().regex(/^[a-f0-9]{64}$/);
+/** Marks a readiness result with the ledger the SDK evaluated, or null. */
+export function withEvaluatedLedger(result: WithdrawalReadiness) {
+  return {
+    ...result,
+    evaluatedLedger: result.observedLedger > 0 ? result.observedLedger : null,
+  };
+}
+export type PlanUnavailableReason =
+  "insufficient_shares" | "stale_input" | "route_unavailable";
+const planReasons: Record<string, PlanUnavailableReason> = {
+  NoShares: "insufficient_shares",
+  TargetUnavailable: "insufficient_shares",
+  StaleQuote: "stale_input",
+  StaleSequence: "stale_input",
+  QuoteAmount: "route_unavailable",
+  QuoteRoute: "route_unavailable",
+  Zero: "route_unavailable",
+  ReadUnavailable: "route_unavailable",
+};
+export function planUnavailableReason(
+  error: unknown,
+): PlanUnavailableReason | undefined {
+  if (error instanceof MierkhatError) return planReasons[error.code];
+  if (error instanceof Error && error.message === "ProvidersUnavailable")
+    return "route_unavailable";
+  return undefined;
+}
+/** Supported migration routes from the registry. Builds no transaction. */
+export function migrationRoutes(bundles: readonly DeploymentBundle[]) {
+  const enabled = bundles.filter((b) => b.enabled);
+  return enabled.flatMap((b) => {
+    const migration = b.migration;
+    if (!migration) return [];
+    return [
+      {
+        environment: b.environment,
+        source: {
+          epoch: b.epoch,
+          vaultName: b.vaultName,
+          shareDecimals: b.shareDecimals,
+        },
+        destination: {
+          epochs: enabled
+            .filter(
+              (d) =>
+                !d.migration &&
+                d.environment === b.environment &&
+                d.profile.vault.address === migration.destination.address,
+            )
+            .map((d) => d.epoch),
+          vaultName: migration.destinationName,
+          shareDecimals: migration.destinationShareDecimals,
+        },
+      },
+    ];
+  });
+}
 export function exitToolPaths() {
   const post = (summary: string, schema: z.ZodType) => ({
     post: {
@@ -69,6 +128,17 @@ export function exitToolPaths() {
       "Simulate a bounded partial cross-asset migration",
       common.extend({ sharesRaw: amountSchema }),
     ),
+    "/v1/migrations/routes": {
+      get: {
+        summary: "Read-only list of supported migration routes",
+        responses: {
+          "200": {
+            description:
+              "Source and destination epochs with their share decimals; no transaction is prepared",
+          },
+        },
+      },
+    },
     "/v1/watches": {
       ...post(
         "Create a seven-day opt-in in-app watch",
@@ -147,23 +217,42 @@ export async function registerExitTools(
     async (req) => {
       const d = common.parse(req.body),
         b = bundle(d.epoch);
-      return providers.run(b.environment, (s) =>
+      const result = await providers.run(b.environment, (s) =>
         withdrawalReadiness(b, s, d.owner, d.movementBps),
       );
+      return withEvaluatedLedger(result);
     },
   );
   app.post(
     "/v1/withdrawals/plan",
     { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } },
-    async (req) => {
+    async (req, reply) => {
       const d = common.extend({ targetRaw: amountSchema }).parse(req.body),
         b = bundle(d.epoch);
       rawAmount(d.targetRaw);
-      return providers.run(b.environment, (s) =>
-        planWithdrawal(b, s, d.owner, d.targetRaw, d.movementBps),
-      );
+      try {
+        return await providers.run(b.environment, (s) =>
+          planWithdrawal(b, s, d.owner, d.targetRaw, d.movementBps),
+        );
+      } catch (error) {
+        const reason = planUnavailableReason(error);
+        if (!reason) throw error;
+        // Same status and code as the app error handler, plus the reason.
+        const known = error instanceof MierkhatError ? error : undefined;
+        const retryable = known ? known.retryable : true;
+        return reply.code(retryable ? 503 : 422).send({
+          code: known?.code ?? "Unavailable",
+          copyKey: known?.copyKey ?? "service.unavailable",
+          retryable,
+          requestId: req.id,
+          reason,
+        });
+      }
     },
   );
+  app.get("/v1/migrations/routes", async () => ({
+    routes: migrationRoutes(bundles),
+  }));
   app.post(
     "/v1/migrations/quote",
     { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } },
