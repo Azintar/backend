@@ -20,6 +20,8 @@ All quantities are integer strings in their exact token/share units; no floating
 | `POST /v1/watches/{id}/remove`   | Empty object                                                           | Delete watch and cascading notifications                                                    |
 | `GET /v1/watches/summary` | None | Read-only aggregate counts by status and last evaluation age (no identifiers or capabilities) |
 
+Readiness results carry `evaluatedLedger`, the ledger of the evaluated snapshot. It is `null` when no ledger was read. It marks an advisory observation and is not a receipt.
+
 Every watch request requires `X-Watch-Key`, a client-generated 32-byte random capability encoded as 64 lowercase hexadecimal characters. Never put it in a URL, log or public artifact. The server stores SHA-256 of the capability. Correct IDs with incorrect capabilities receive the same missing result. An address is not an authorization credential. These capabilities grant access to watch data only and cannot move funds.
 
 `GET /v1/openapi.json` includes these routes. Readiness is an observation, not a liquidity reservation. Unknown data must remain unknown. A tested full flow is distinct from a mathematical maximum, future guaranteed execution or a fiat-value guarantee. Receiving-target planning currently uses one selected position.

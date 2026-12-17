@@ -9,6 +9,7 @@ import {
   quoteMigration,
   assert,
   type DeploymentBundle,
+  type WithdrawalReadiness,
 } from "@mierkhat/sdk";
 import type { Providers } from "./providers.js";
 import { WatchService } from "./watches.js";
@@ -20,6 +21,13 @@ const common = z
   })
   .strict();
 const capability = z.string().regex(/^[a-f0-9]{64}$/);
+/** Marks a readiness result with the ledger the SDK evaluated, or null. */
+export function withEvaluatedLedger(result: WithdrawalReadiness) {
+  return {
+    ...result,
+    evaluatedLedger: result.observedLedger > 0 ? result.observedLedger : null,
+  };
+}
 export function exitToolPaths() {
   const post = (summary: string, schema: z.ZodType) => ({
     post: {
@@ -147,9 +155,10 @@ export async function registerExitTools(
     async (req) => {
       const d = common.parse(req.body),
         b = bundle(d.epoch);
-      return providers.run(b.environment, (s) =>
+      const result = await providers.run(b.environment, (s) =>
         withdrawalReadiness(b, s, d.owner, d.movementBps),
       );
+      return withEvaluatedLedger(result);
     },
   );
   app.post(
