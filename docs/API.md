@@ -1,6 +1,8 @@
 # HTTP API and SDK
 
-The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is generated from actual validators. A publication-time [snapshot](openapi.json) is included; the running service remains authoritative.
+The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is generated from actual validators. A committed [snapshot](openapi.json) is included; the running service remains authoritative. `pnpm test` fails with a line diff when a validator changes without a snapshot update. Regenerate it with `UPDATE_OPENAPI=1 pnpm exec vitest run src/openapi-snapshot.test.ts`.
+
+Before and after: the previous snapshot was missing `/v1/watches/summary`, which the app already served. That entry was added by hand from `src/tools.ts`, and the check has not been run yet, so regenerate if it reports other differences.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -85,6 +87,48 @@ All eight tool routes are registered in [src/tools.ts](../src/tools.ts), backed 
   - Path & header: `id` (UUID), `X-Watch-Key`.
   - Request ([`src/tools.ts`](../src/tools.ts#L205-L210)): `notification` (UUID).
   - Response: `{ seen: true }`; `404` `{ code: "NotFound" }` when missing or wrong capability.
+
+## Status and retry matrix
+
+Errors are `{ code, copyKey, retryable, requestId }`. `retryable` says whether the same request may be sent again. It never means a new transaction should be prepared.
+
+| Status | `code` | `retryable` | Retry the same request | Prepare a new transaction |
+| --- | --- | --- | --- | --- |
+| `400` | `InvalidRequest` | `false` | No, fix the request | No |
+| `409` | `Conflict` | `false` | No, see below | Only after the recorded hash has a terminal result |
+| `409` | `WatchBusy` (watch rearm, no `retryable` field) | absent | Yes, once the lease ends, if the watch still exists | Not applicable |
+| `422` | specific, such as `Zero`, `ReviewMismatch`, `FaucetBusy` | `false` | Only after the named cause is gone | Yes, if the cause is in the transaction itself |
+| `429` | `RateLimited` | `true` | Yes, after `retry-after` | No |
+| `503` | `Unavailable` or a specific code (health returns `{ "status": "unavailable" }`) | `true` | Yes, with backoff | No |
+
+Retrying an idempotent submit: send the identical `signedXdr` again with the same `Idempotency-Key`. `POST /v1/exit/submit` records before it sends, so after a `429`, `503` or lost response the record may already exist. `POST /v1/setup/submit` is idempotent on the transaction hash and signed envelope.
+
+On a submit `409`, first read `GET /v1/transactions/{hash}?environment={environment}` (setup: `GET /v1/setup/transactions/{hash}`). If that hash is recorded, keep tracking it. If it is not, the key was used for different bytes, so send these bytes with a new key.
+
+Preparing a new transaction: do this only when the old one cannot succeed (it was rejected with `422` before being recorded, its tracked result is `failed`, or it expired unrecorded). It needs a new review, signature and `Idempotency-Key`. While the old result is unknown, a second transaction can spend twice.
+
+[`src/api-status.test.ts`](../src/api-status.test.ts) reproduces `400`, `409`, `422`, `429` and `503` through the error handler with a stubbed service. It has not been run. The submit guidance was read from `src/store.ts` and `src/setup.ts` and has not been reproduced against a database or testnet.
+
+## Account not funded, asset unavailable and true zero
+
+`GET /v1/accounts/{owner}` (SDK `accountState`) keeps these cases apart. Check them in this order, and do not decide from `balanceRaw` alone.
+
+| Case | Response | Client action |
+| --- | --- | --- |
+| Account not funded | `200` with `funded: false`, empty `tokens`, no `nativeBalanceRaw` or `sharesRaw` | Fund the account before anything else |
+| Trustline missing | `funded: true`, token has `trusted: false` and `balanceRaw: "0"` | Add the trustline (`/v1/setup/prepare` with `kind: "trustlines"`) |
+| True zero | `funded: true`, token has `trusted: true` and `balanceRaw: "0"` | Show zero; no setup needed |
+| Balance unknown | `503` | Show unknown, not zero, and retry the read |
+
+`GET /v1/accounts/{owner}/positions` returns empty `positions` for an unfunded account too, so read the account first if the difference matters.
+
+```json
+{ "funded": false, "tokens": [] }
+{ "funded": true, "tokens": [{ "trusted": false, "balanceRaw": "0" }] }
+{ "funded": true, "tokens": [{ "trusted": true, "balanceRaw": "0" }] }
+```
+
+The fragments are abridged. [`sdk/src/account-state.test.ts`](../sdk/src/account-state.test.ts) reproduces the cases with stubbed Horizon and RPC reads. It has not been run, and none of this was reproduced against live testnet.
 
 ## Vault and output selection
 
@@ -224,6 +268,8 @@ The `202` response means recorded, not executed:
 ## Amounts and SDK
 
 Raw quantities are integer strings, not floating-point JSON numbers. Token metadata controls display conversion; shares, assets, settlement and fee stroops are distinct units. A quote estimate is not the signed minimum. Intent hash, transaction hash and signed-envelope digest serve different purposes; see [architecture](ARCHITECTURE.md). `parseAmount` enforces strictly positive values for signing flows, while `parseDisplayAmount` allows zero for read-only display conversion.
+
+Amount fields in the OpenAPI document carry string `examples`, including the i128 maximum. Keep them as strings and parse with `BigInt`, never `Number`. The schema pattern accepts `"0"` everywhere, but the SDK also requires most amounts to be positive. Zero is allowed in `minimumsRaw`, `min_swap`, `convert_inputs` and in `expectedSharesRaw` for non-deposit setup reviews. This split was read from `sdk/src` and has not been reproduced against a live deployment.
 
 `sdk/src/index.ts` exports amount conversion, generated ABI types, deployment validation, network/account reads, quotes, preparation, independent review/signature verification, signing, submission, receipt decoding and recovery. `ExitController` invalidates stale reviews and wallet prompts when identity/epoch changes.
 
