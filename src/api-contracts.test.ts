@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { bundleSchema } from "@mierkhat/sdk";
+import { Keypair } from "@stellar/stellar-sdk";
+import { createApp } from "./app.js";
+import type { Providers } from "./providers.js";
+import type { Store } from "./store.js";
+
+const registry = (
+  JSON.parse(
+    readFileSync(new URL("../sdk/deployments/index.json", import.meta.url), "utf8"),
+  ) as unknown[]
+).map((v) => bundleSchema.parse(v));
+const live = registry[0]!;
+const historical = { ...registry[1]!, enabled: false };
+const owner = Keypair.random().publicKey();
+const hash = "ab".repeat(32);
+
+function makeApp(run: () => Promise<unknown> = async () => ({})) {
+  const store = {
+    pool: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) },
+    getAttempt: vi.fn(async () => ({
+      state: "succeeded",
+      epoch: historical.epoch,
+      observation: { state: "succeeded" },
+    })),
+    getReview: vi.fn(async () => ({ expired: false, review: {} })),
+  } as unknown as Store;
+  return createApp({
+    store,
+    providers: { run } as unknown as Providers,
+    bundles: [live, historical],
+    origins: ["http://localhost:5173"],
+  });
+}
+
+it("separates unknown, disabled and readable historical epochs", async () => {
+  const app = await makeApp();
+  try {
+    const unknown = await app.inject(`/v1/accounts/${owner}?epoch=never-registered`);
+    expect(unknown.statusCode).toBe(422);
+    expect(unknown.json()).toMatchObject({
+      code: "UnsupportedDeployment",
+      copyKey: "route.unsupported",
+    });
+
+    const disabled = await app.inject(`/v1/accounts/${owner}?epoch=${historical.epoch}`);
+    expect(disabled.statusCode).toBe(422);
+    expect(disabled.json()).toMatchObject({
+      code: "DisabledDeployment",
+      copyKey: "route.disabled",
+    });
+
+    const readable = await app.inject(`/v1/transactions/${hash}?environment=testnet`);
+    expect(readable.statusCode).toBe(200);
+    expect(readable.json()).toEqual({ state: "succeeded" });
+
+    const unaffected = await app.inject("/v1/environments");
+    expect(unaffected.statusCode).toBe(200);
+    expect(unaffected.json()).toHaveLength(1);
+  } finally {
+    await app.close();
+  }
+});

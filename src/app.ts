@@ -200,8 +200,16 @@ export async function createApp(options: {
     const b = (forRead ? knownBundles : bundles).find(
       (v) => v.environment === environment && (!epoch || v.epoch === epoch),
     );
-    if (!b)
-      throw new MierkhatError("UnsupportedDeployment", "route.unsupported");
+    if (!b) {
+      const disabled =
+        epoch &&
+        knownBundles.some(
+          (v) => v.environment === environment && v.epoch === epoch,
+        );
+      throw disabled
+        ? new MierkhatError("DisabledDeployment", "route.disabled")
+        : new MierkhatError("UnsupportedDeployment", "route.unsupported");
+    }
     return b;
   };
   app.get("/v1/openapi.json", async () => ({
