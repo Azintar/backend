@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import EmbeddedPostgres from "embedded-postgres";
+import { parseOptionalPort } from "../src/config.js";
+import { assertPortsFree } from "../src/ports.js";
 const parent = resolve(fileURLToPath(new URL("../..", import.meta.url))),
   // Preserve the combined workspace's existing database; standalone clones keep
   // local credentials and data inside their own ignored repository directory.
@@ -25,9 +27,24 @@ try {
     mode: 0o600,
   });
 }
+const dbPort = parseOptionalPort(process.env, "LOCAL_PG_PORT", 55432);
+await assertPortsFree([
+  {
+    name: "Database",
+    host: "127.0.0.1",
+    port: dbPort,
+    change: "Stop the other process or set LOCAL_PG_PORT.",
+  },
+  {
+    name: "API",
+    host: process.env.HOST ?? "127.0.0.1",
+    port: parseOptionalPort(process.env, "PORT", 3001),
+    change: "Stop the other process or set PORT.",
+  },
+]);
 const pg = new EmbeddedPostgres({
   databaseDir: resolve(dir, "postgres"),
-  port: 55432,
+  port: dbPort,
   user: "postgres",
   password: config.password,
   persistent: true,
@@ -42,8 +59,8 @@ try {
   await pg.initialise();
 }
 await pg.start();
-console.log("Persistent PostgreSQL ready on 127.0.0.1:55432");
-process.env.DATABASE_URL = `postgresql://postgres:${config.password}@127.0.0.1:55432/postgres`;
+console.log(`Persistent PostgreSQL ready on 127.0.0.1:${dbPort}`);
+process.env.DATABASE_URL = `postgresql://postgres:${config.password}@127.0.0.1:${dbPort}/postgres`;
 process.env.PAYLOAD_KEY = config.payloadKey;
 process.env.ALLOWED_ORIGINS ??=
   "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173";
