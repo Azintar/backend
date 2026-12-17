@@ -33,7 +33,7 @@ import {
 } from "@mierkhat/sdk";
 import { Conflict, type Store } from "./store.js";
 import type { SetupService } from "./setup.js";
-import type { Providers } from "./providers.js";
+import { ProvidersExhausted, type Providers } from "./providers.js";
 const domain = z
   .object({ environment: environmentSchema, epoch: z.string().min(1).max(80) })
   .strict();
@@ -158,6 +158,9 @@ export async function createApp(options: {
     } satisfies HealthDiagnosticsEvent);
   });
   app.setErrorHandler((error, req, reply) => {
+    // Family only: endpoint URLs can carry credentials.
+    if (error instanceof ProvidersExhausted)
+      console.warn(`providers exhausted: ${error.family}`);
     const clientStatus =
       typeof error === "object" &&
       error !== null &&

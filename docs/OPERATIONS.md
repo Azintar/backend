@@ -57,6 +57,68 @@ Encrypted signed payloads and idempotency keys expire after 24 hours. Terminal e
 
 Restart with the same database, payload key and registry so workers can resume exact attempts. Do not request a replacement signature while the original remains uncertain. Disabling construction does not pause an immutable on-chain guard. New profiles need verified pins, client authorization and their own acceptance evidence. Mainnet remains disabled.
 
+## Pending reconciliation queue is growing
+
+Rows in `attempts` stay `recorded`, `pending` or `unknown` until a provider
+reports a final result. Run these read-only queries. None of them selects signed
+envelopes; do not select `signed_payloads.encrypted`.
+
+```sql
+-- How big is the backlog, and how much of it is due now?
+SELECT environment, state, count(*) AS rows,
+       count(*) FILTER (WHERE next_check_at <= now()) AS due,
+       min(created_at) AS oldest
+FROM attempts WHERE state NOT IN ('succeeded', 'failed')
+GROUP BY environment, state ORDER BY environment, state;
+
+-- Is the worker still recording observations, and are any rows never checked?
+SELECT max(updated_at) FILTER (WHERE version > 0) AS last_observation,
+       count(*) FILTER (WHERE version = 0
+                        AND state NOT IN ('succeeded', 'failed')) AS never_checked
+FROM attempts;
+
+-- Leases last 30 seconds. An expired lease is reclaimed by the next cycle.
+SELECT environment, tx_hash, worker_id, lease_until
+FROM worker_leases ORDER BY lease_until;
+
+-- Unresolved rows with no live payload can be looked up but never resent.
+SELECT a.environment, a.tx_hash, a.state, a.created_at
+FROM attempts a
+LEFT JOIN signed_payloads p
+  ON p.environment = a.environment AND p.tx_hash = a.tx_hash AND p.expires_at > now()
+WHERE a.state NOT IN ('succeeded', 'failed') AND p.tx_hash IS NULL
+ORDER BY a.created_at LIMIT 20;
+```
+
+Worker health checks:
+
+1. `GET /v1/health` returns `200`, so the database is reachable. It does not
+   prove that the worker is running.
+2. `WORKERS_ENABLED` is not `0` or `false`.
+3. Standalone: the server process is up. Each cycle claims at most one row, every
+   `WORKER_INTERVAL_MS`.
+4. Vercel: the external scheduler is calling `/v1/internal/run` with
+   `CRON_SECRET` and receiving success. Without it, cycles run only after
+   submissions and lookups, so a quiet service drains slowly.
+5. Logs for `providers exhausted: rpc` or `providers exhausted: horizon` from
+   API requests. The worker itself records an unreachable provider as `unknown`.
+
+Check one hash without claiming its row or sending anything:
+
+```sh
+pnpm inspect:tx <hash> testnet
+```
+
+Safe recovery: restore the worker, scheduler or RPC endpoint and let the worker
+resume. Restart with the same database, `PAYLOAD_KEY` and registry. Do not mark
+rows `failed` by hand, delete them, or ask anyone to sign a replacement while the
+original is uncertain: an expired signature does not prove the transaction
+failed.
+
+Not reproduced: these queries and the drain behaviour were written from
+`migrations/001_initial.sql`, `src/store.ts` and `src/worker.ts`, and have not
+been run against a live backlog.
+
 ## Stellar testnet reset checklist
 
 When Stellar resets the public testnet ledger, previously deployed contracts, issuer accounts, and transaction history are wiped while `TESTNET_RPC_URLS`, `sdk/deployments/index.json`, and retained database/client receipt references still point to pre-reset state. Follow this sequence before re-enabling traffic:

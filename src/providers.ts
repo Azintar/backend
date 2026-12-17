@@ -1,4 +1,12 @@
 import { latestLedger, rpc, MierkhatError } from "@mierkhat/sdk";
+/** The message stays the same for callers; `family` says which side ran out. */
+export class ProvidersExhausted extends Error {
+  family: "rpc" | "horizon";
+  constructor(family: "rpc" | "horizon") {
+    super("ProvidersUnavailable");
+    this.family = family;
+  }
+}
 // Fixed configured providers only. A half-open probe prevents stampedes after cooldown.
 export class Providers {
   private failures = new Map<
@@ -20,7 +28,10 @@ export class Providers {
         probing: false,
       };
       if (state.until > Date.now() || state.probing) continue;
-      if (state.count >= 5) state.probing = true;
+      // Only the request that takes the probe may release it: an older request
+      // failing meanwhile must not let a second probe through.
+      const probe = state.count >= 5;
+      if (probe) state.probing = true;
       this.failures.set(url, state);
       try {
         const server = new rpc.Server(url, {
@@ -41,15 +52,20 @@ export class Providers {
         this.failures.delete(url);
         return result;
       } catch (error) {
+        if (error instanceof MierkhatError && error.code === "HorizonUnavailable") {
+          // The RPC endpoint answered, so it is not cooled down.
+          this.failures.delete(url);
+          throw new ProvidersExhausted("horizon");
+        }
         if (error instanceof MierkhatError && !error.retryable) {
           this.failures.delete(url);
           throw error;
         }
         state.count++;
-        state.probing = false;
+        if (probe) state.probing = false;
         if (state.count >= 5) state.until = Date.now() + 30000;
       }
     }
-    throw Error("ProvidersUnavailable");
+    throw new ProvidersExhausted("rpc");
   }
 }
