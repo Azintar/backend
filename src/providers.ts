@@ -1,3 +1,4 @@
+import { outcomeOf, type ProviderEvent } from "./provider-report.js";
 import { latestLedger, rpc, MierkhatError } from "@mierkhat/sdk";
 // Fixed configured providers only. A half-open probe prevents stampedes after cooldown.
 export class Providers {
@@ -10,7 +11,25 @@ export class Providers {
   constructor(
     private endpoints: Record<string, string[]>,
     private networks: Record<string, string>,
+    private report: (event: ProviderEvent) => void = () => {},
   ) {}
+  private async observe<T>(
+    url: string,
+    environment: string,
+    deadline: number,
+    work: (server: rpc.Server) => Promise<T>,
+  ): Promise<T> {
+    const alias = `${environment}-${(this.endpoints[environment] ?? []).indexOf(url) + 1}`;
+    const started = Date.now();
+    try {
+      const result = await this.attempt(url, environment, deadline, work);
+      this.report({ alias, outcome: "ok", latencyMs: Date.now() - started });
+      return result;
+    } catch (error) {
+      this.report({ alias, outcome: outcomeOf(error), latencyMs: Date.now() - started });
+      throw error;
+    }
+  }
   private async attempt<T>(
     url: string,
     environment: string,
@@ -54,7 +73,7 @@ export class Providers {
       if (state.count >= 5) state.probing = true;
       this.failures.set(url, state);
       try {
-        const result = await this.attempt(url, environment, deadline, work);
+        const result = await this.observe(url, environment, deadline, work);
         this.failures.delete(url);
         return result;
       } catch (error) {

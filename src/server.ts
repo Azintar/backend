@@ -4,6 +4,7 @@ import { bundleSchema } from "@mierkhat/sdk";
 import { createApp } from "./app.js";
 import { Store } from "./store.js";
 import { Providers } from "./providers.js";
+import { logProviderEvent } from "./provider-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { SetupService } from "./setup.js";
 import { WatchService } from "./watches.js";
@@ -46,7 +47,7 @@ pool.on("error", (error) => {
 });
 const store = new Store(pool, Buffer.from(payloadKey, "hex"));
 await store.migrate();
-const providers = new Providers(endpoints, networks);
+const providers = new Providers(endpoints, networks, logProviderEvent);
 let issuer: Keypair | undefined;
 if (config.testnetFaucetSecret) {
   issuer = Keypair.fromSecret(config.testnetFaucetSecret);
