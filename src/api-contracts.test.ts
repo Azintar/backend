@@ -100,3 +100,28 @@ it("returns the request ID on success and failure", async () => {
     await app.close();
   }
 });
+
+it("sends Retry-After only for transient failures", async () => {
+  const app = await makeApp(async () => {
+    throw new Error("ProvidersUnavailable");
+  });
+  try {
+    const transient = await app.inject("/v1/network");
+    expect(transient.statusCode).toBe(503);
+    expect(transient.headers["retry-after"]).toBe("30");
+
+    const invalid = await app.inject("/v1/accounts/not-an-account");
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.headers["retry-after"]).toBeUndefined();
+
+    const permanent = await app.inject(`/v1/accounts/${owner}?epoch=never-registered`);
+    expect(permanent.statusCode).toBe(422);
+    expect(permanent.headers["retry-after"]).toBeUndefined();
+
+    const unaffected = await app.inject("/v1/environments");
+    expect(unaffected.statusCode).toBe(200);
+    expect(unaffected.headers["retry-after"]).toBeUndefined();
+  } finally {
+    await app.close();
+  }
+});

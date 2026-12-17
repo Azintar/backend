@@ -34,6 +34,8 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 
 Every response carries `X-Request-Id`, the same value as `requestId` in an error body, so support can correlate a successful call too. A cached public response repeats the ID of the request that filled the cache.
 
+`Retry-After` (seconds) is sent when a retry window can be estimated: `30` on a `503` caused by unavailable Stellar providers, matching their cooldown, and the remaining rate-limit window on a `429`. Validation and other permanent failures do not carry it.
+
 ## Caching
 
 `GET /v1/environments` and a found `GET /v1/profiles/{profileHash}` describe public deployments and are sent with `Cache-Control: public, max-age=60`. Every other response, including errors, accounts, reviews and transaction recovery, is `no-store`.

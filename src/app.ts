@@ -81,6 +81,8 @@ const setupPrepareBody = setupDraft.extend({ epoch: routeEpoch });
 const quoteBody = z
   .object({ owner: accountSchema, shares: amountSchema, epoch: routeEpoch })
   .strict();
+// Matches the provider cooldown in providers.ts.
+const PROVIDER_RETRY_SECONDS = 30;
 const PUBLIC_CACHE = "public, max-age=60";
 const jsonBody = (schema: z.ZodType) => ({
   required: true,
@@ -121,7 +123,7 @@ export async function createApp(options: {
   await app.register(cors, {
     origin: options.origins,
     methods: ["GET", "POST"],
-    exposedHeaders: ["X-Request-Id"],
+    exposedHeaders: ["X-Request-Id", "Retry-After"],
     allowedHeaders: ["Content-Type", "Idempotency-Key", "X-Watch-Key"],
   });
   await app.register(rateLimit, { max: 60, timeWindow: "1 minute" });
@@ -180,6 +182,8 @@ export async function createApp(options: {
           : error instanceof MierkhatError
             ? error.retryable ? 503 : 422
             : (clientStatus ?? 503);
+    if (error instanceof Error && error.message === "ProvidersUnavailable")
+      reply.header("Retry-After", PROVIDER_RETRY_SECONDS);
     reply.code(status).send({
       code:
         error instanceof MierkhatError
