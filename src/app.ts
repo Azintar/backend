@@ -82,6 +82,9 @@ const setupPrepareBody = setupDraft.extend({ epoch: routeEpoch });
 const quoteBody = z
   .object({ owner: accountSchema, shares: amountSchema, epoch: routeEpoch })
   .strict();
+// Matches the provider cooldown in providers.ts.
+const PROVIDER_RETRY_SECONDS = 30;
+const PUBLIC_CACHE = "public, max-age=60";
 const jsonBody = (schema: z.ZodType) => ({
   required: true,
   content: { "application/json": { schema: z.toJSONSchema(schema) } },
@@ -121,6 +124,7 @@ export async function createApp(options: {
   await app.register(cors, {
     origin: options.origins,
     methods: ["GET", "POST"],
+    exposedHeaders: ["X-Request-Id", "Retry-After"],
     allowedHeaders: ["Content-Type", "Idempotency-Key", "X-Watch-Key"],
     exposedHeaders: ["X-Config-Revision"],
   });
@@ -138,9 +142,12 @@ export async function createApp(options: {
   app.addHook("onRequest", async (req) => {
     requestTiming.set(req, { startedAt: performance.now() });
   });
-  app.addHook("onSend", async (_req, reply) => {
+  app.addHook("onSend", async (req, reply) => {
+    // Public metadata routes set their own policy; everything else stays private.
+    if (!reply.hasHeader("Cache-Control"))
+      reply.header("Cache-Control", "no-store");
     reply
-      .header("Cache-Control", "no-store")
+      .header("X-Request-Id", req.id)
       .header("Referrer-Policy", "no-referrer")
       .header("X-Content-Type-Options", "nosniff")
       .header("X-Robots-Tag", "noindex, nofollow");
@@ -180,6 +187,8 @@ export async function createApp(options: {
           : error instanceof MierkhatError
             ? error.retryable ? 503 : 422
             : (clientStatus ?? 503);
+    if (error instanceof Error && error.message === "ProvidersUnavailable")
+      reply.header("Retry-After", PROVIDER_RETRY_SECONDS);
     reply.code(status).send({
       code:
         error instanceof MierkhatError
@@ -205,8 +214,16 @@ export async function createApp(options: {
     const b = (forRead ? knownBundles : bundles).find(
       (v) => v.environment === environment && (!epoch || v.epoch === epoch),
     );
-    if (!b)
-      throw new MierkhatError("UnsupportedDeployment", "route.unsupported");
+    if (!b) {
+      const disabled =
+        epoch &&
+        knownBundles.some(
+          (v) => v.environment === environment && v.epoch === epoch,
+        );
+      throw disabled
+        ? new MierkhatError("DisabledDeployment", "route.disabled")
+        : new MierkhatError("UnsupportedDeployment", "route.unsupported");
+    }
     return b;
   };
   app.get("/v1/openapi.json", async () => ({
@@ -502,10 +519,8 @@ export async function createApp(options: {
       return reply.code(503).send({ status: "unavailable" });
     }
   });
-  // A header, so the response body stays the array existing clients parse.
-  const revision = configRevision(knownBundles);
   app.get("/v1/environments", async (_req, reply) => {
-    reply.header("X-Config-Revision", revision);
+    reply.header("Cache-Control", PUBLIC_CACHE);
     return bundles;
   });
   const testnet = () => bundle("testnet");
@@ -615,6 +630,7 @@ export async function createApp(options: {
       return reply
         .code(404)
         .send({ code: "NotFound", copyKey: "route.unsupported" });
+    reply.header("Cache-Control", PUBLIC_CACHE);
     return found;
   });
   app.post(

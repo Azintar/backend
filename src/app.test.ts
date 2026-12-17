@@ -52,7 +52,7 @@ describe("readiness diagnostics channel", () => {
         url: "/v1/environments",
       });
       expect(envResponse.statusCode).toBe(200);
-      expect(envResponse.headers["cache-control"]).toBe("no-store");
+      expect(envResponse.headers["cache-control"]).toBe("public, max-age=60");
       expect(envResponse.headers["x-content-type-options"]).toBe("nosniff");
       const envBody = envResponse.json();
       expect(Array.isArray(envBody)).toBe(true);

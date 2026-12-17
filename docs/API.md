@@ -31,7 +31,15 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | POST | `/v1/watches/{id}/rearm` | Explicitly rearm a condition notification ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/seen` | Mark a watch notification as read ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 
-`X-Config-Revision` is an opaque 16 character value derived from the whole public deployment registry, including disabled records. It is the same after a restart and changes when the registry is edited. Compare it for equality only.
+## Response headers
+
+Every response carries `X-Request-Id`, the same value as `requestId` in an error body, so support can correlate a successful call too. A cached public response repeats the ID of the request that filled the cache.
+
+`Retry-After` (seconds) is sent when a retry window can be estimated: `30` on a `503` caused by unavailable Stellar providers, matching their cooldown, and the remaining rate-limit window on a `429`. Validation and other permanent failures do not carry it.
+
+## Caching
+
+`GET /v1/environments` and a found `GET /v1/profiles/{profileHash}` describe public deployments and are sent with `Cache-Control: public, max-age=60`. Every other response, including errors, accounts, reviews and transaction recovery, is `no-store`.
 
 ## Verifying setup, exit and migration hashes
 
@@ -82,7 +90,7 @@ All eight tool routes are registered in [src/tools.ts](../src/tools.ts), backed 
 
 A position is a live share balance in one configured vault. Multiple deposits and multiple output profiles do not create duplicate positions. `GET /v1/accounts/{owner}/positions` returns `owner`, `ledger` and `positions`; each position contains `vault`, `vaultName`, `shareDecimals`, `sharesRaw` and the available `routeEpochs`. A failed balance read fails the request rather than returning an invented zero. This discovers holdings across the supported registry, not arbitrary Stellar contracts.
 
-Accounts accept an optional `epoch` query. Quote and setup preparation accept an optional `epoch` body field; omission retains the original default route for existing clients. Unknown/disabled routes fail before provider access. Exit preparation/submission already bind the epoch and exact profile in the intent. Setup verification selects the registered bundle by the review's epoch, rather than the first network bundle.
+Accounts accept an optional `epoch` query. Quote and setup preparation accept an optional `epoch` body field; omission retains the original default route for existing clients. Unknown and disabled routes fail before provider access with `422`: an epoch that is not registered returns `UnsupportedDeployment` (`route.unsupported`), and a registered epoch that is switched off returns `DisabledDeployment` (`route.disabled`). A disabled epoch stays readable through `GET /v1/transactions/{hash}`. Exit preparation/submission already bind the epoch and exact profile in the intent. Setup verification selects the registered bundle by the review's epoch, rather than the first network bundle.
 
 The faucet accepts an optional `epoch`, grants that route's supported tokens, and tracks the actual asset IDs issued per account over twenty-four hours. Changing routes cannot grant the same token again. Older whole-token grants remain recognized. Public grant metadata contains asset IDs; exact payment bytes remain encrypted.
 

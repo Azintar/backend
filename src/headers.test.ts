@@ -40,7 +40,11 @@ it("applies consistent crawler and referrer headers on health, OpenAPI, ordinary
     ]) {
       const res = await app.inject({ method: req.method, url: req.url });
       expect(res.statusCode).toBe(req.status);
-      for (const [header, value] of Object.entries(EXPECTED_HEADERS)) {
+      const expected =
+        req.url === "/v1/environments"
+          ? { ...EXPECTED_HEADERS, "cache-control": "public, max-age=60" }
+          : EXPECTED_HEADERS;
+      for (const [header, value] of Object.entries(expected)) {
         expect(res.headers[header], `${req.url} ${header}`).toBe(value);
       }
     }
