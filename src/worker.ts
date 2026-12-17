@@ -4,6 +4,7 @@ import {
   decodeReceipt,
   validateIntent,
   type DeploymentBundle,
+  type Environment,
   type Observation,
 } from "@mierkhat/sdk";
 import type { Store } from "./store.js";
@@ -78,4 +79,47 @@ export async function reconcileOne(
   clearInterval(heartbeat);
   await store.update(row, observation, workerId);
   return true;
+}
+
+/**
+ * Looks a public hash up without claiming its row, writing to the database or
+ * sending stored bytes.
+ */
+export async function observeOne(
+  store: Pick<Store, "getAttempt">,
+  providers: Providers,
+  bundles: DeploymentBundle[],
+  environment: Environment,
+  hash: string,
+) {
+  const row = await store.getAttempt(environment, hash);
+  const bundle = bundles.find(
+    (b) => b.environment === environment && b.epoch === row?.epoch,
+  );
+  let observation: Observation = {
+    state: "unknown",
+    hash,
+    observedAt: new Date().toISOString(),
+  };
+  if (row && bundle) {
+    try {
+      observation = await providers.run(environment, (server) =>
+        decodeReceipt(server, bundle, hash),
+      );
+    } catch {
+      /* Unavailability is an observation, never confirmed failure. */
+    }
+  }
+  return {
+    environment,
+    hash,
+    tracked: !!row,
+    storedState: row?.state ?? null,
+    observed: {
+      state: observation.state,
+      rawStatus: observation.rawStatus ?? null,
+      ledger: observation.ledger ?? null,
+      observedAt: observation.observedAt,
+    },
+  };
 }
