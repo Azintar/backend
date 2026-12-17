@@ -6,6 +6,7 @@ import { Store } from "./store.js";
 import { Providers } from "./providers.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { SetupService } from "./setup.js";
+import { startupSummary } from "./startup-summary.js";
 import { WatchService } from "./watches.js";
 import { reconcileOne } from "./worker.js";
 import { createJobRunner, registerScheduledJobs } from "./jobs.js";
@@ -93,6 +94,7 @@ registerScheduledJobs(app, config.cronSecret, async () => {
   await store.prune();
   await watches.prune();
 });
+console.log(JSON.stringify(startupSummary(config, bundles)));
 const timer = hosted
   ? undefined
   : setInterval(() => {
