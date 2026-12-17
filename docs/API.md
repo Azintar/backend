@@ -30,6 +30,10 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | POST | `/v1/watches/{id}/rearm` | Explicitly rearm a condition notification ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/seen` | Mark a watch notification as read ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 
+## Caching
+
+`GET /v1/environments` and a found `GET /v1/profiles/{profileHash}` describe public deployments and are sent with `Cache-Control: public, max-age=60`. Every other response, including errors, accounts, reviews and transaction recovery, is `no-store`.
+
 ## Verifying setup, exit and migration hashes
 
 Use the tracking endpoint that matches the submitted action:

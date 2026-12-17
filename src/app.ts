@@ -81,6 +81,7 @@ const setupPrepareBody = setupDraft.extend({ epoch: routeEpoch });
 const quoteBody = z
   .object({ owner: accountSchema, shares: amountSchema, epoch: routeEpoch })
   .strict();
+const PUBLIC_CACHE = "public, max-age=60";
 const jsonBody = (schema: z.ZodType) => ({
   required: true,
   content: { "application/json": { schema: z.toJSONSchema(schema) } },
@@ -137,8 +138,10 @@ export async function createApp(options: {
     requestTiming.set(req, { startedAt: performance.now() });
   });
   app.addHook("onSend", async (_req, reply) => {
+    // Public metadata routes set their own policy; everything else stays private.
+    if (!reply.hasHeader("Cache-Control"))
+      reply.header("Cache-Control", "no-store");
     reply
-      .header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer")
       .header("X-Content-Type-Options", "nosniff")
       .header("X-Robots-Tag", "noindex, nofollow");
@@ -488,7 +491,10 @@ export async function createApp(options: {
       return reply.code(503).send({ status: "unavailable" });
     }
   });
-  app.get("/v1/environments", async () => bundles);
+  app.get("/v1/environments", async (_req, reply) => {
+    reply.header("Cache-Control", PUBLIC_CACHE);
+    return bundles;
+  });
   const testnet = () => bundle("testnet");
   let networkCache:
     | { at: number; value: Awaited<ReturnType<typeof networkState>> }
@@ -596,6 +602,7 @@ export async function createApp(options: {
       return reply
         .code(404)
         .send({ code: "NotFound", copyKey: "route.unsupported" });
+    reply.header("Cache-Control", PUBLIC_CACHE);
     return found;
   });
   app.post(

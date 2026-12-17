@@ -62,3 +62,26 @@ it("separates unknown, disabled and readable historical epochs", async () => {
     await app.close();
   }
 });
+
+it("caches only public deployment descriptions", async () => {
+  const app = await makeApp();
+  try {
+    const profile = `/v1/profiles/${live.profileHash}?environment=${live.environment}`;
+    for (const url of ["/v1/environments", profile]) {
+      const res = await app.inject(url);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+    }
+    for (const url of [
+      `/v1/accounts/${owner}`,
+      "/v1/reviews/00000000-0000-4000-8000-000000000000?environment=testnet",
+      `/v1/transactions/${hash}?environment=testnet`,
+    ]) {
+      const res = await app.inject(url);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+    }
+  } finally {
+    await app.close();
+  }
+});
