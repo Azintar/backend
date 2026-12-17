@@ -10,7 +10,7 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | GET | `/v1/network` | Current testnet network state |
 | GET | `/v1/accounts/{owner}` | Account, share and token balances for an optional `epoch` query |
 | GET | `/v1/accounts/{owner}/positions` | Actual positive share balances grouped once per supported vault |
-| GET | `/v1/environments` | Enabled deployment bundles |
+| GET | `/v1/environments` | Enabled deployment bundles, with `X-Config-Revision` |
 | GET | `/v1/profiles/{profileHash}` | Pinned profile |
 | POST | `/v1/testnet/fund` | Real Friendbot native funding |
 | POST | `/v1/testnet/faucet` | Real configured issuer payments |
@@ -30,6 +30,8 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | POST | `/v1/watches/{id}/remove` | Delete a watch and cascading notifications ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/rearm` | Explicitly rearm a condition notification ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/seen` | Mark a watch notification as read ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
+
+`X-Config-Revision` is an opaque 16 character value derived from the whole public deployment registry, including disabled records. It is the same after a restart and changes when the registry is edited. Compare it for equality only.
 
 ## Verifying setup, exit and migration hashes
 

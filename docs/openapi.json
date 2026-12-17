@@ -1049,7 +1049,7 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Enabled pinned deployments"
+            "description": "Enabled pinned deployments; X-Config-Revision identifies the public registry"
           }
         }
       }
