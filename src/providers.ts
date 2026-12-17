@@ -5,6 +5,8 @@ export class Providers {
     string,
     { count: number; until: number; probing: boolean }
   >();
+  /** Cooldown clock, replaceable in tests. */
+  now = (): number => Date.now();
   constructor(
     private endpoints: Record<string, string[]>,
     private networks: Record<string, string>,
@@ -19,7 +21,7 @@ export class Providers {
         until: 0,
         probing: false,
       };
-      if (state.until > Date.now() || state.probing) continue;
+      if (state.until > this.now() || state.probing) continue;
       if (state.count >= 5) state.probing = true;
       this.failures.set(url, state);
       try {
@@ -47,7 +49,7 @@ export class Providers {
         }
         state.count++;
         state.probing = false;
-        if (state.count >= 5) state.until = Date.now() + 30000;
+        if (state.count >= 5) state.until = this.now() + 30000;
       }
     }
     throw Error("ProvidersUnavailable");
