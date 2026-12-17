@@ -446,7 +446,19 @@ export async function createApp(options: {
           },
         },
       },
+      "/v1/live": {
+        get: {
+          responses: {
+            "200": { description: "Process is serving requests" },
+          },
+        },
+      },
     },
+  }));
+  // Process liveness only: no dependency is touched, so a database outage does
+  // not get a working process restarted. Readiness stays on /v1/health.
+  app.get("/v1/live", { config: { rateLimit: false } }, async () => ({
+    status: "alive",
   }));
   app.get("/v1/health", async (req, reply) => {
     const checkStartedAt = performance.now();

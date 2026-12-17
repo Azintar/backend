@@ -6,6 +6,7 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | --- | --- | --- |
 | GET | `/v1/openapi.json` | Live OpenAPI 3.1.0 schema generated from validators |
 | GET | `/v1/health` | Database readiness |
+| GET | `/v1/live` | Process liveness; never touches the database or a provider |
 | GET | `/v1/network` | Current testnet network state |
 | GET | `/v1/accounts/{owner}` | Account, share and token balances for an optional `epoch` query |
 | GET | `/v1/accounts/{owner}/positions` | Actual positive share balances grouped once per supported vault |

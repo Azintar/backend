@@ -1178,6 +1178,15 @@
           }
         }
       }
+    },
+    "/v1/live": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Process is serving requests"
+          }
+        }
+      }
     }
   }
 }
