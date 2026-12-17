@@ -89,6 +89,8 @@ For a tracked exit, receipt decoding uses its stored epoch. For an untracked has
 
 Raw quantities are integer strings, not floating-point JSON numbers. Token metadata controls display conversion; shares, assets, settlement and fee stroops are distinct units. A quote estimate is not the signed minimum. Intent hash, transaction hash and signed-envelope digest serve different purposes; see [architecture](ARCHITECTURE.md). `parseAmount` enforces strictly positive values for signing flows, while `parseDisplayAmount` allows zero for read-only display conversion.
 
+Amount fields in the OpenAPI document carry string `examples`, including the i128 maximum. Keep them as strings and parse with `BigInt`, never `Number`. The schema pattern accepts `"0"` everywhere, but the SDK also requires most amounts to be positive. Zero is allowed in `minimumsRaw`, `min_swap`, `convert_inputs` and in `expectedSharesRaw` for non-deposit setup reviews. This split was read from `sdk/src` and has not been reproduced against a live deployment.
+
 `sdk/src/index.ts` exports amount conversion, generated ABI types, deployment validation, network/account reads, quotes, preparation, independent review/signature verification, signing, submission, receipt decoding and recovery. `ExitController` invalidates stale reviews and wallet prompts when identity/epoch changes.
 
 Build with `pnpm --filter @mierkhat/sdk build`. Pack with `pnpm --filter @mierkhat/sdk pack --pack-destination <destination>`, record checksum/source commit and update both frontend/embed archive references together. Packing does not publish to npm.

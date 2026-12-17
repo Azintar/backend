@@ -1,6 +1,7 @@
 import diagnostics from "node:diagnostics_channel";
 import Fastify from "fastify";
 import { exitToolPaths, registerExitTools } from "./tools.js";
+import { withAmountExamples } from "./openapi-examples.js";
 import { WatchService } from "./watches.js";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
@@ -204,7 +205,11 @@ export async function createApp(options: {
       throw new MierkhatError("UnsupportedDeployment", "route.unsupported");
     return b;
   };
-  app.get("/v1/openapi.json", async () => ({
+  const openapiHooks = {
+    preSerialization: async (_req: unknown, _reply: unknown, payload: unknown) =>
+      withAmountExamples(payload),
+  };
+  app.get("/v1/openapi.json", openapiHooks, async () => ({
     openapi: "3.1.0",
     info: { title: "Mierkhat API", version: "0.1.0" },
     paths: {
