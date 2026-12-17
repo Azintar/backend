@@ -77,6 +77,27 @@ All eight tool routes are registered in [src/tools.ts](../src/tools.ts), backed 
   - Request ([`src/tools.ts`](../src/tools.ts#L205-L210)): `notification` (UUID).
   - Response: `{ seen: true }`; `404` `{ code: "NotFound" }` when missing or wrong capability.
 
+## Account not funded, asset unavailable and true zero
+
+`GET /v1/accounts/{owner}` (SDK `accountState`) keeps these cases apart. Check them in this order, and do not decide from `balanceRaw` alone.
+
+| Case | Response | Client action |
+| --- | --- | --- |
+| Account not funded | `200` with `funded: false`, empty `tokens`, no `nativeBalanceRaw` or `sharesRaw` | Fund the account before anything else |
+| Trustline missing | `funded: true`, token has `trusted: false` and `balanceRaw: "0"` | Add the trustline (`/v1/setup/prepare` with `kind: "trustlines"`) |
+| True zero | `funded: true`, token has `trusted: true` and `balanceRaw: "0"` | Show zero; no setup needed |
+| Balance unknown | `503` | Show unknown, not zero, and retry the read |
+
+`GET /v1/accounts/{owner}/positions` returns empty `positions` for an unfunded account too, so read the account first if the difference matters.
+
+```json
+{ "funded": false, "tokens": [] }
+{ "funded": true, "tokens": [{ "trusted": false, "balanceRaw": "0" }] }
+{ "funded": true, "tokens": [{ "trusted": true, "balanceRaw": "0" }] }
+```
+
+The fragments are abridged. [`sdk/src/account-state.test.ts`](../sdk/src/account-state.test.ts) reproduces the cases with stubbed Horizon and RPC reads. It has not been run, and none of this was reproduced against live testnet.
+
 ## Vault and output selection
 
 A position is a live share balance in one configured vault. Multiple deposits and multiple output profiles do not create duplicate positions. `GET /v1/accounts/{owner}/positions` returns `owner`, `ledger` and `positions`; each position contains `vault`, `vaultName`, `shareDecimals`, `sharesRaw` and the available `routeEpochs`. A failed balance read fails the request rather than returning an invented zero. This discovers holdings across the supported registry, not arbitrary Stellar contracts.
