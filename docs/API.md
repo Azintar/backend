@@ -1,6 +1,8 @@
 # HTTP API and SDK
 
-The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is generated from actual validators. A publication-time [snapshot](openapi.json) is included; the running service remains authoritative.
+The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is generated from actual validators. A committed [snapshot](openapi.json) is included; the running service remains authoritative. `pnpm test` fails with a line diff when a validator changes without a snapshot update. Regenerate it with `UPDATE_OPENAPI=1 pnpm exec vitest run src/openapi-snapshot.test.ts`.
+
+Before and after: the previous snapshot was missing `/v1/watches/summary`, which the app already served. That entry was added by hand from `src/tools.ts`, and the check has not been run yet, so regenerate if it reports other differences.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
