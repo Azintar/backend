@@ -51,6 +51,55 @@ Vercel mode starts no permanent timer or listener. Submissions, transaction look
 
 The checked-in daily Vercel cron provides retention housekeeping on Hobby. Provision a dedicated free Upstash QStash scheduler and call the internal endpoint every two minutes for unattended reconciliation and watch checks; forward the dedicated bearer capability and keep retries bounded. Hobby cron alone does not provide frequent unattended checks. No scheduler signs transactions or obtains a user's wallet key. The ordinary standalone server retains its one-second workers, periodic pruning and graceful shutdown.
 
+## Provider order and failover
+
+`TESTNET_RPC_URLS` is an ordered list, separated by commas without spaces.
+`Providers.run` (`src/providers.ts`) starts every call at the first entry and
+moves on only when an attempt fails. There is no load balancing, so reordering
+moves all traffic to the new first entry.
+
+**Choosing the order.** Put the endpoint with the best latency and quota first.
+Make the fallback an independent operator, so one outage or rate limit does not
+take both. Failure counts live in memory and are reset by the restart that
+applies a new order.
+
+**Cost of a failing primary.** Each call waits for the primary (up to 10 s per
+request) before trying the next entry. After five failures the primary is
+skipped for 30 s, then gets a single probe. One call spends at most 25 s on the
+whole chain (`Providers.budgetMs`), so a slow primary leaves less for the
+fallback.
+
+**Validating network identity.** Every attempt compares `getNetwork` with the
+passphrase in the deployment registry and rejects a ledger older than 60 s.
+Check a new endpoint before adding it:
+
+```sh
+curl -s -X POST "$RPC_URL" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getNetwork"}'
+```
+
+Testnet must answer `Test SDF Network ; September 2015`.
+
+**Failover or fault.** The server logs one line per attempt, using the position
+in the list as the alias:
+
+```text
+provider testnet-1 timeout 10004ms
+provider testnet-2 ok 212ms
+```
+
+| Pattern | Meaning |
+| --- | --- |
+| An occasional `timeout` or `failed` followed by `ok` | Expected failover |
+| `testnet-1` failing call after call, then missing for 30 s | Primary fault: move it down or replace it |
+| Every alias failing, `ProvidersUnavailable` | Service fault |
+| `rejected` | The provider answered and refused the action; not a provider fault |
+
+`src/providers.test.ts`, `src/provider-budget.test.ts` and
+`src/provider-report.test.ts` reproduce network mismatch, stale ledgers, the
+shared budget and fallback order with synthetic responses. Not reproduced: the
+`curl` request, the sample log lines and latency against live providers.
+
 ## Recovery and retention
 
 Encrypted signed payloads and idempotency keys expire after 24 hours. Terminal evidence immediately removes signed bytes. Unsigned reviews are pruned 24 hours after expiry. Terminal tracking is retained for 90 days; unresolved public hashes remain for reconciliation. Expired signatures are not proof of prior failure.

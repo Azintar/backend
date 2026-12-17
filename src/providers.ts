@@ -1,3 +1,4 @@
+import { outcomeOf, type ProviderEvent } from "./provider-report.js";
 import { latestLedger, rpc, MierkhatError } from "@mierkhat/sdk";
 /** The message stays the same for callers; `family` says which side ran out. */
 export class ProvidersExhausted extends Error {
@@ -9,6 +10,8 @@ export class ProvidersExhausted extends Error {
 }
 // Fixed configured providers only. A half-open probe prevents stampedes after cooldown.
 export class Providers {
+  /** Longest one call may spend walking the whole fallback chain. */
+  static readonly budgetMs = 25_000;
   private failures = new Map<
     string,
     { count: number; until: number; probing: boolean }
@@ -16,12 +19,59 @@ export class Providers {
   constructor(
     private endpoints: Record<string, string[]>,
     private networks: Record<string, string>,
+    private report: (event: ProviderEvent) => void = () => {},
   ) {}
+  private async observe<T>(
+    url: string,
+    environment: string,
+    deadline: number,
+    work: (server: rpc.Server) => Promise<T>,
+  ): Promise<T> {
+    const alias = `${environment}-${(this.endpoints[environment] ?? []).indexOf(url) + 1}`;
+    const started = Date.now();
+    try {
+      const result = await this.attempt(url, environment, deadline, work);
+      this.report({ alias, outcome: "ok", latencyMs: Date.now() - started });
+      return result;
+    } catch (error) {
+      this.report({ alias, outcome: outcomeOf(error), latencyMs: Date.now() - started });
+      throw error;
+    }
+  }
+  private async attempt<T>(
+    url: string,
+    environment: string,
+    deadline: number,
+    work: (server: rpc.Server) => Promise<T>,
+  ): Promise<T> {
+    const server = new rpc.Server(url, {
+      allowHttp:
+        environment === "local" &&
+        /^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(url),
+      timeout: Math.min(10000, deadline - Date.now()),
+    });
+    // Only these read-only checks are abandoned at the deadline. Caller work
+    // may send a transaction, so it is never left running unobserved.
+    await within(deadline - Date.now(), async () => {
+      const network = await server.getNetwork();
+      if (network.passphrase !== this.networks[environment])
+        throw Error("Provider network mismatch");
+      const ledger = await latestLedger(server);
+      if (BigInt(ledger.timestamp) < BigInt(Math.floor(Date.now() / 1000) - 60))
+        throw Error("Provider ledger stale");
+    });
+    return work(server);
+  }
   async run<T>(
     environment: string,
     work: (server: rpc.Server) => Promise<T>,
+    // A caller with its own request deadline passes it in; fallbacks inherit
+    // what is left of it rather than starting a fresh one.
+    deadline = Date.now() + Providers.budgetMs,
   ): Promise<T> {
     for (const url of this.endpoints[environment] ?? []) {
+      // Too little is left for another attempt to succeed.
+      if (deadline - Date.now() < 1000) break;
       const state = this.failures.get(url) ?? {
         count: 0,
         until: 0,
@@ -34,21 +84,7 @@ export class Providers {
       if (probe) state.probing = true;
       this.failures.set(url, state);
       try {
-        const server = new rpc.Server(url, {
-          allowHttp:
-            environment === "local" &&
-            /^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(url),
-          timeout: 10000,
-        });
-        const network = await server.getNetwork();
-        if (network.passphrase !== this.networks[environment])
-          throw Error("Provider network mismatch");
-        const ledger = await latestLedger(server);
-        if (
-          BigInt(ledger.timestamp) < BigInt(Math.floor(Date.now() / 1000) - 60)
-        )
-          throw Error("Provider ledger stale");
-        const result = await work(server);
+        const result = await this.observe(url, environment, deadline, work);
         this.failures.delete(url);
         return result;
       } catch (error) {
@@ -67,5 +103,17 @@ export class Providers {
       }
     }
     throw new ProvidersExhausted("rpc");
+  }
+}
+
+async function within(ms: number, check: () => Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Provider budget timeout")), ms);
+  });
+  try {
+    await Promise.race([check(), expired]);
+  } finally {
+    clearTimeout(timer);
   }
 }

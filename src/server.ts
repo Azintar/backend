@@ -4,12 +4,14 @@ import { bundleSchema } from "@mierkhat/sdk";
 import { createApp } from "./app.js";
 import { Store } from "./store.js";
 import { Providers } from "./providers.js";
+import { logProviderEvent } from "./provider-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { SetupService } from "./setup.js";
 import { WatchService } from "./watches.js";
 import { reconcileOne } from "./worker.js";
 import { createJobRunner, registerScheduledJobs } from "./jobs.js";
 import { closePool, trackPool } from "./close-pool.js";
+import { createShutdown } from "./shutdown.js";
 import { parseStartupConfig } from "./config.js";
 const config = parseStartupConfig(process.env);
 const hosted = config.hosted;
@@ -45,7 +47,7 @@ pool.on("error", (error) => {
 });
 const store = new Store(pool, Buffer.from(payloadKey, "hex"));
 await store.migrate();
-const providers = new Providers(endpoints, networks);
+const providers = new Providers(endpoints, networks, logProviderEvent);
 let issuer: Keypair | undefined;
 if (config.testnetFaucetSecret) {
   issuer = Keypair.fromSecret(config.testnetFaucetSecret);
@@ -109,18 +111,15 @@ if (!hosted)
     host: config.host,
     port: config.port,
   });
-let shutdownPromise: Promise<void> | undefined;
-export function shutdown(): Promise<void> {
-  if (shutdownPromise) return shutdownPromise;
-  stopping = true;
-  clearInterval(timer);
-  clearInterval(prune);
-  shutdownPromise = (async () => {
-    await jobs.settle();
-    await app.close();
-    await closePool(pool);
-  })();
-  return shutdownPromise;
-}
+export const shutdown = createShutdown({
+  stop: () => {
+    stopping = true;
+    clearInterval(timer);
+    clearInterval(prune);
+  },
+  settle: jobs.settle,
+  closeApp: () => app.close(),
+  closePool: () => closePool(pool),
+});
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => { void shutdown().catch(() => { console.error("API shutdown failed"); process.exitCode = 1; }); });
