@@ -23,3 +23,12 @@ it("finishes an empty tracked pool without requiring a removal event", async () 
   const events = Object.assign(new EventEmitter(), { end: async () => {} });
   await expect(closePool(trackPool(events as unknown as Pool))).resolves.toBeUndefined();
 });
+
+it("reports the pending connection count when a client never disconnects", async () => {
+  const events = Object.assign(new EventEmitter(), { end: async () => {} });
+  const pool = trackPool(events as unknown as Pool);
+  events.emit("connect", new EventEmitter());
+  await expect(closePool(pool, 10)).rejects.toThrow(
+    "timed out after 10ms with 1 pending connection(s)",
+  );
+});

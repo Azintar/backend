@@ -17,6 +17,7 @@ Malformed optional booleans, ports, and durations fail startup immediately and r
 | `DEPLOYMENT_REGISTRY` | Optional; defaults to `sdk/deployments/index.json` | `local`, `server`, `serverless` | Path to deployment registry JSON |
 | `HOST` | Optional; defaults to `127.0.0.1` | `local`, `server` (ignored when `VERCEL=1`) | Listen host for the standalone HTTP server |
 | `PORT` | Optional (`1`–`65535`); defaults to `3001` | `local`, `server` (ignored when `VERCEL=1`) | Listen port for the standalone HTTP server |
+| `LOCAL_PG_PORT` | Optional (`1`–`65535`); defaults to `55432` | `local` | Port for the embedded PostgreSQL; `local` stops early if it or `PORT` is occupied |
 | `VERCEL` | Optional boolean (`0`/`1`/`true`/`false`); defaults to `false` | `local`, `server`, `serverless` (`1` on Vercel) | Enables serverless mode (no listener/`setInterval`, `trustProxy`, 3-conn PG pool) |
 | `TESTNET_FAUCET_KEY_FILE` | Optional; no default (`local` checks `.tooling/testnet/keys.json`) | `local`, `server`, `serverless` (ignored if `TESTNET_FAUCET_SECRET` is set) | Mode-0600 issuer JSON file containing `admin` |
 | `TESTNET_FAUCET_SECRET` | Optional; no default (takes precedence over `TESTNET_FAUCET_KEY_FILE`) | `local`, `server`, `serverless` | Server-only dedicated testnet issuer key |
