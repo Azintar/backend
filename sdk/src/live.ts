@@ -15,7 +15,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { reserveWalletPrompt } from "./controller.js";
-import { rawAmount } from "./amount.js";
+import { MierkhatError, rawAmount } from "./amount.js";
 import { digest, hex } from "./codec.js";
 import {
   assert,
@@ -144,7 +144,8 @@ export async function accountState(
       (e.response as { status?: number })?.status === 404
     )
       return { owner, funded: false, tokens: [], ledger: ledger.sequence };
-    throw e;
+    // Named so a Horizon outage is not blamed on the RPC endpoint.
+    throw new MierkhatError("HorizonUnavailable", "service.unavailable", true);
   }
   const assets = stellarAssets(b);
   return {

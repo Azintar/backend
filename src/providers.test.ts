@@ -163,3 +163,43 @@ it("sends one recovery probe per endpoint, even when an older request fails late
   network.mockResolvedValue({ passphrase: "expected", protocolVersion: "29" });
   expect(await providers.run("testnet", async () => "later")).toBe("later");
 });
+
+function healthyRpc() {
+  vi.spyOn(rpc.Server.prototype, "getNetwork").mockResolvedValue({
+    passphrase: "expected",
+    protocolVersion: "29",
+  });
+  vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockResolvedValue({
+    sequence: 100,
+    closeTime: String(Math.floor(Date.now() / 1000)),
+  } as Awaited<ReturnType<rpc.Server["getLatestLedger"]>>);
+  return new Providers(
+    { testnet: ["https://first.example", "https://second.example"] },
+    { testnet: "expected" },
+  );
+}
+
+it("reports exhausted RPC providers as the rpc family", async () => {
+  const providers = healthyRpc();
+  await expect(
+    providers.run("testnet", async () => {
+      throw new MierkhatError("ReadUnavailable", "service.unavailable", true);
+    }),
+  ).rejects.toMatchObject({ family: "rpc", message: "ProvidersUnavailable" });
+});
+
+it("reports a Horizon outage as its own family without blaming RPC", async () => {
+  const providers = healthyRpc();
+  const work = vi
+    .fn()
+    .mockRejectedValue(
+      new MierkhatError("HorizonUnavailable", "service.unavailable", true),
+    );
+  for (let n = 0; n < 6; n++)
+    await expect(providers.run("testnet", work)).rejects.toMatchObject({
+      family: "horizon",
+      message: "ProvidersUnavailable",
+    });
+  expect(work).toHaveBeenCalledTimes(6);
+  expect(await providers.run("testnet", async () => "rpc ok")).toBe("rpc ok");
+});
