@@ -8,6 +8,7 @@ import {
   planWithdrawal,
   quoteMigration,
   assert,
+  MierkhatError,
   type DeploymentBundle,
   type WithdrawalReadiness,
 } from "@mierkhat/sdk";
@@ -27,6 +28,26 @@ export function withEvaluatedLedger(result: WithdrawalReadiness) {
     ...result,
     evaluatedLedger: result.observedLedger > 0 ? result.observedLedger : null,
   };
+}
+export type PlanUnavailableReason =
+  "insufficient_shares" | "stale_input" | "route_unavailable";
+const planReasons: Record<string, PlanUnavailableReason> = {
+  NoShares: "insufficient_shares",
+  TargetUnavailable: "insufficient_shares",
+  StaleQuote: "stale_input",
+  StaleSequence: "stale_input",
+  QuoteAmount: "route_unavailable",
+  QuoteRoute: "route_unavailable",
+  Zero: "route_unavailable",
+  ReadUnavailable: "route_unavailable",
+};
+export function planUnavailableReason(
+  error: unknown,
+): PlanUnavailableReason | undefined {
+  if (error instanceof MierkhatError) return planReasons[error.code];
+  if (error instanceof Error && error.message === "ProvidersUnavailable")
+    return "route_unavailable";
+  return undefined;
 }
 export function exitToolPaths() {
   const post = (summary: string, schema: z.ZodType) => ({
@@ -164,13 +185,28 @@ export async function registerExitTools(
   app.post(
     "/v1/withdrawals/plan",
     { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } },
-    async (req) => {
+    async (req, reply) => {
       const d = common.extend({ targetRaw: amountSchema }).parse(req.body),
         b = bundle(d.epoch);
       rawAmount(d.targetRaw);
-      return providers.run(b.environment, (s) =>
-        planWithdrawal(b, s, d.owner, d.targetRaw, d.movementBps),
-      );
+      try {
+        return await providers.run(b.environment, (s) =>
+          planWithdrawal(b, s, d.owner, d.targetRaw, d.movementBps),
+        );
+      } catch (error) {
+        const reason = planUnavailableReason(error);
+        if (!reason) throw error;
+        // Same status and code as the app error handler, plus the reason.
+        const known = error instanceof MierkhatError ? error : undefined;
+        const retryable = known ? known.retryable : true;
+        return reply.code(retryable ? 503 : 422).send({
+          code: known?.code ?? "Unavailable",
+          copyKey: known?.copyKey ?? "service.unavailable",
+          retryable,
+          requestId: req.id,
+          reason,
+        });
+      }
     },
   );
   app.post(
