@@ -104,3 +104,62 @@ it("a rejected action on the half-open probe does not strand a healthy provider"
     "recovered",
   );
 });
+
+function deferredNetwork() {
+  let answer!: () => void;
+  const response = new Promise<Awaited<ReturnType<rpc.Server["getNetwork"]>>>(
+    (resolve) => {
+      answer = () => resolve({ passphrase: "expected", protocolVersion: "29" });
+    },
+  );
+  return { response, answer };
+}
+
+it("sends one recovery probe per endpoint, even when an older request fails late", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000000);
+  const network = vi
+    .spyOn(rpc.Server.prototype, "getNetwork")
+    .mockResolvedValue({ passphrase: "expected", protocolVersion: "29" });
+  vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockResolvedValue({
+    sequence: 100,
+    closeTime: "1031",
+  } as Awaited<ReturnType<rpc.Server["getLatestLedger"]>>);
+  const providers = new Providers(
+    { testnet: ["https://first.example"] },
+    { testnet: "expected" },
+  );
+  let failSlow: (() => void) | undefined;
+  const slow = providers.run(
+    "testnet",
+    () =>
+      new Promise((_, reject) => {
+        failSlow = () => reject(new Error("timeout"));
+      }),
+  );
+  const slowOutcome = expect(slow).rejects.toThrow("ProvidersUnavailable");
+  await vi.waitFor(() => expect(failSlow).toBeDefined());
+
+  network.mockRejectedValue(new Error("offline"));
+  for (let n = 0; n < 5; n++)
+    await expect(providers.run("testnet", async () => 1)).rejects.toThrow(
+      "ProvidersUnavailable",
+    );
+
+  now.mockReturnValue(1031000);
+  const held = deferredNetwork();
+  network.mockClear();
+  network.mockReturnValueOnce(held.response);
+  const probe = providers.run("testnet", async () => "probe");
+  failSlow!();
+  await slowOutcome;
+  now.mockReturnValue(1062000);
+  await expect(providers.run("testnet", async () => "second")).rejects.toThrow(
+    "ProvidersUnavailable",
+  );
+  expect(network).toHaveBeenCalledTimes(1);
+
+  held.answer();
+  expect(await probe).toBe("probe");
+  network.mockResolvedValue({ passphrase: "expected", protocolVersion: "29" });
+  expect(await providers.run("testnet", async () => "later")).toBe("later");
+});

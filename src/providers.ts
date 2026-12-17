@@ -20,7 +20,10 @@ export class Providers {
         probing: false,
       };
       if (state.until > Date.now() || state.probing) continue;
-      if (state.count >= 5) state.probing = true;
+      // Only the request that takes the probe may release it: an older request
+      // failing meanwhile must not let a second probe through.
+      const probe = state.count >= 5;
+      if (probe) state.probing = true;
       this.failures.set(url, state);
       try {
         const server = new rpc.Server(url, {
@@ -46,7 +49,7 @@ export class Providers {
           throw error;
         }
         state.count++;
-        state.probing = false;
+        if (probe) state.probing = false;
         if (state.count >= 5) state.until = Date.now() + 30000;
       }
     }
