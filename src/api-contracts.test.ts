@@ -85,3 +85,18 @@ it("caches only public deployment descriptions", async () => {
     await app.close();
   }
 });
+
+it("returns the request ID on success and failure", async () => {
+  const app = await makeApp();
+  try {
+    const ok = await app.inject("/v1/environments");
+    expect(ok.statusCode).toBe(200);
+    expect(ok.headers["x-request-id"]).toBeTruthy();
+
+    const failed = await app.inject("/v1/accounts/not-an-account");
+    expect(failed.statusCode).toBe(400);
+    expect(failed.headers["x-request-id"]).toBe(failed.json().requestId);
+  } finally {
+    await app.close();
+  }
+});

@@ -121,6 +121,7 @@ export async function createApp(options: {
   await app.register(cors, {
     origin: options.origins,
     methods: ["GET", "POST"],
+    exposedHeaders: ["X-Request-Id"],
     allowedHeaders: ["Content-Type", "Idempotency-Key", "X-Watch-Key"],
   });
   await app.register(rateLimit, { max: 60, timeWindow: "1 minute" });
@@ -137,11 +138,12 @@ export async function createApp(options: {
   app.addHook("onRequest", async (req) => {
     requestTiming.set(req, { startedAt: performance.now() });
   });
-  app.addHook("onSend", async (_req, reply) => {
+  app.addHook("onSend", async (req, reply) => {
     // Public metadata routes set their own policy; everything else stays private.
     if (!reply.hasHeader("Cache-Control"))
       reply.header("Cache-Control", "no-store");
     reply
+      .header("X-Request-Id", req.id)
       .header("Referrer-Policy", "no-referrer")
       .header("X-Content-Type-Options", "nosniff")
       .header("X-Robots-Tag", "noindex, nofollow");
