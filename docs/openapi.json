@@ -1049,7 +1049,7 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Enabled pinned deployments"
+            "description": "Enabled pinned deployments; X-Config-Revision identifies the public registry"
           }
         }
       }
@@ -1175,6 +1175,15 @@
           },
           "503": {
             "description": "Database unavailable"
+          }
+        }
+      }
+    },
+    "/v1/live": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Process is serving requests"
           }
         }
       }

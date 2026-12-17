@@ -6,10 +6,11 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | --- | --- | --- |
 | GET | `/v1/openapi.json` | Live OpenAPI 3.1.0 schema generated from validators |
 | GET | `/v1/health` | Database readiness |
+| GET | `/v1/live` | Process liveness; never touches the database or a provider |
 | GET | `/v1/network` | Current testnet network state |
 | GET | `/v1/accounts/{owner}` | Account, share and token balances for an optional `epoch` query |
 | GET | `/v1/accounts/{owner}/positions` | Actual positive share balances grouped once per supported vault |
-| GET | `/v1/environments` | Enabled deployment bundles |
+| GET | `/v1/environments` | Enabled deployment bundles, with `X-Config-Revision` |
 | GET | `/v1/profiles/{profileHash}` | Pinned profile |
 | POST | `/v1/testnet/fund` | Real Friendbot native funding |
 | POST | `/v1/testnet/faucet` | Real configured issuer payments |
@@ -29,6 +30,8 @@ The service uses strict JSON/Zod validation under `/v1`. `/v1/openapi.json` is g
 | POST | `/v1/watches/{id}/remove` | Delete a watch and cascading notifications ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/rearm` | Explicitly rearm a condition notification ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
 | POST | `/v1/watches/{id}/seen` | Mark a watch notification as read ([fields](#withdrawal-planning-migration-quote-and-watch-fields)) |
+
+`X-Config-Revision` is an opaque 16 character value derived from the whole public deployment registry, including disabled records. It is the same after a restart and changes when the registry is edited. Compare it for equality only.
 
 ## Verifying setup, exit and migration hashes
 
@@ -84,6 +87,131 @@ Accounts accept an optional `epoch` query. Quote and setup preparation accept an
 The faucet accepts an optional `epoch`, grants that route's supported tokens, and tracks the actual asset IDs issued per account over twenty-four hours. Changing routes cannot grant the same token again. Older whole-token grants remain recognized. Public grant metadata contains asset IDs; exact payment bytes remain encrypted.
 
 For a tracked exit, receipt decoding uses its stored epoch. For an untracked hash or direct browser fallback, `decodeKnownReceipt` selects a trusted bundle by the actual guard invocation and independently verifies the receipt. The interface resolves token metadata from that verified receipt's profile hash.
+
+## Quote to receipt
+
+One guarded exit on the `integration-fixture-v1` deployment. Every amount is a raw integer string; `shares` here is above 2^53, so it must never pass through a JavaScript number. The owner is the all-zero placeholder address and the hashes are placeholders.
+
+**1. Quote.** `POST /v1/exit/quote`
+
+```json quote-request
+{
+  "owner": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "epoch": "integration-fixture-v1",
+  "shares": "9007199254740993"
+}
+```
+
+```json quote-response
+{
+  "sharesRaw": "9007199254740993",
+  "withdrawnRaw": [
+    "4503599627370496",
+    "4503599627370497"
+  ],
+  "swappedRaw": [
+    "4400000000000000",
+    "4400000000000001"
+  ],
+  "receiveRaw": "8800000000000001",
+  "ledger": 1000000,
+  "timestamp": "1893455880"
+}
+```
+
+**2. Prepare.** `POST /v1/exit/prepare`. The minimums are each quoted amount times 99, divided by 100, rounded down. Use `0` in `min_swap` for an asset that is already the settlement asset. Take `valid_before_ledger` and `valid_before_time` from the current ledger (`GET /v1/network`): at most 64 ledgers and 300 seconds ahead.
+
+```json prepare-request
+{
+  "environment": "testnet",
+  "epoch": "integration-fixture-v1",
+  "revision": 1,
+  "intent": {
+    "schema": 1,
+    "network_id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+    "guard": "CA42L7LDVJMI2BXBNRURXF6K6MVCTBZGND6RP5NYFEGIGWR3HTLNTT74",
+    "profile_hash": "34e6e0678f5f12715481a18137d811a7b4c58f65509de2bfeeeb284e1c2217ce",
+    "intent_id": "1111111111111111111111111111111111111111111111111111111111111111",
+    "owner": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "recipient": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "shares": "9007199254740993",
+    "min_withdraw": [
+      "4458563631096791",
+      "4458563631096792"
+    ],
+    "min_swap": [
+      "4356000000000000",
+      "4356000000000000"
+    ],
+    "min_receive": "8712000000000000",
+    "valid_before_time": "1893456000",
+    "valid_before_ledger": 1000024
+  }
+}
+```
+
+The response is the review: `reviewId`, `intentHash`, `envelopeDigest`, `transactionXdr` and the other fields of `Review` in [sdk/src/model.ts](../sdk/src/model.ts).
+
+**3. Sign and submit.** Check the review with the SDK's `verifyReview`, then sign `transactionXdr` in the wallet. `claimedHash` is the hash of the reviewed transaction, which signing does not change:
+
+```ts
+const claimedHash = TransactionBuilder.fromXDR(review.transactionXdr, networkPassphrase)
+  .hash()
+  .toString("hex");
+```
+
+`POST /v1/exit/submit` with an `Idempotency-Key` header of 16 to 200 characters. Keep the same `epoch` and the `reviewId` from step 2.
+
+```json submit-request
+{
+  "environment": "testnet",
+  "epoch": "integration-fixture-v1",
+  "reviewId": "00000000-0000-4000-8000-000000000000",
+  "claimedHash": "2222222222222222222222222222222222222222222222222222222222222222",
+  "signedXdr": "<base64 of the signed envelope>"
+}
+```
+
+The `202` response means recorded, not executed:
+
+```json submit-response
+{
+  "hash": "2222222222222222222222222222222222222222222222222222222222222222",
+  "state": "recorded",
+  "statusUrl": "/v1/transactions/2222222222222222222222222222222222222222222222222222222222222222?environment=testnet"
+}
+```
+
+**4. Track.** `GET` the `statusUrl` until `state` is `succeeded` or `failed`.
+
+```json tracking-response
+{
+  "state": "succeeded",
+  "hash": "2222222222222222222222222222222222222222222222222222222222222222",
+  "ledger": 1000003,
+  "observedAt": "2030-01-01T00:00:00.000Z",
+  "receipt": {
+    "intentId": "1111111111111111111111111111111111111111111111111111111111111111",
+    "intentHash": "3333333333333333333333333333333333333333333333333333333333333333",
+    "profileHash": "34e6e0678f5f12715481a18137d811a7b4c58f65509de2bfeeeb284e1c2217ce",
+    "owner": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "sharesSpent": "9007199254740993",
+    "received": "8800000000000001",
+    "withdrawn": [
+      "4503599627370496",
+      "4503599627370497"
+    ],
+    "swappedOut": [
+      "4400000000000000",
+      "4400000000000001"
+    ],
+    "ledger": 1000003,
+    "timestamp": "1893455895"
+  }
+}
+```
+
+[src/api-examples.test.ts](../src/api-examples.test.ts) checks the quote, prepare and tracking examples against the routes with synthetic responses. Not reproduced: signing, the submit call, the response values and any run against live testnet.
 
 ## Amounts and SDK
 

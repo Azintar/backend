@@ -1,5 +1,6 @@
 import diagnostics from "node:diagnostics_channel";
 import Fastify from "fastify";
+import { configRevision } from "./config-revision.js";
 import { exitToolPaths, registerExitTools } from "./tools.js";
 import { WatchService } from "./watches.js";
 import cors from "@fastify/cors";
@@ -121,6 +122,7 @@ export async function createApp(options: {
     origin: options.origins,
     methods: ["GET", "POST"],
     allowedHeaders: ["Content-Type", "Idempotency-Key", "X-Watch-Key"],
+    exposedHeaders: ["X-Config-Revision"],
   });
   await app.register(rateLimit, { max: 60, timeWindow: "1 minute" });
   const requestTiming = new WeakMap<
@@ -369,7 +371,12 @@ export async function createApp(options: {
       },
       "/v1/environments": {
         get: {
-          responses: { "200": { description: "Enabled pinned deployments" } },
+          responses: {
+            "200": {
+              description:
+                "Enabled pinned deployments; X-Config-Revision identifies the public registry",
+            },
+          },
         },
       },
       "/v1/profiles/{profileHash}": {
@@ -449,7 +456,19 @@ export async function createApp(options: {
           },
         },
       },
+      "/v1/live": {
+        get: {
+          responses: {
+            "200": { description: "Process is serving requests" },
+          },
+        },
+      },
     },
+  }));
+  // Process liveness only: no dependency is touched, so a database outage does
+  // not get a working process restarted. Readiness stays on /v1/health.
+  app.get("/v1/live", { config: { rateLimit: false } }, async () => ({
+    status: "alive",
   }));
   app.get("/v1/health", async (req, reply) => {
     const checkStartedAt = performance.now();
@@ -483,7 +502,12 @@ export async function createApp(options: {
       return reply.code(503).send({ status: "unavailable" });
     }
   });
-  app.get("/v1/environments", async () => bundles);
+  // A header, so the response body stays the array existing clients parse.
+  const revision = configRevision(knownBundles);
+  app.get("/v1/environments", async (_req, reply) => {
+    reply.header("X-Config-Revision", revision);
+    return bundles;
+  });
   const testnet = () => bundle("testnet");
   let networkCache:
     | { at: number; value: Awaited<ReturnType<typeof networkState>> }
