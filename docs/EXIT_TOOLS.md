@@ -30,6 +30,50 @@ Every watch request requires `X-Watch-Key`, a client-generated 32-byte random ca
 
 `GET /v1/openapi.json` includes these routes. Readiness is an observation, not a liquidity reservation. Unknown data must remain unknown. A tested full flow is distinct from a mathematical maximum, future guaranteed execution or a fiat-value guarantee. Receiving-target planning currently uses one selected position.
 
+## Choosing target planning or a condition watch
+
+Pick by what you already know. Target planning answers "how many shares do I need to spend to receive at least this much, right now?" A condition watch answers "tell me later if spending these fixed shares would receive at least this much."
+
+|  | Target planning (`POST /v1/withdrawals/plan`) | Condition watch (`POST /v1/watches`) |
+| --- | --- | --- |
+| You fix | `targetRaw`, the receiving amount you want | `sharesRaw`, the shares you are willing to spend, and `minimumRaw`, the least you will accept |
+| You get back | A tested share quantity with its quote, draft and preflight review, in the same response | A watch `id` and `expiresAt` now, then an observation and notifications when you read the watch |
+| Timing | One immediate check against current state. Nothing is stored for later. | Stored for seven days and checked again over time. The minimum scheduling interval is 60 seconds; it is not a delivery SLA. |
+| Epoch | A non-migration epoch. `planWithdrawal` in `sdk/src/planning.ts` rejects a migration bundle. | `kind: "exit"` needs a non-migration epoch. `kind: "migration"` needs a migration epoch, and `minimumRaw` is then compared with destination shares. |
+| Wallet signing | The response contains `review.transactionXdr`, an unsigned envelope, with `review.reviewId: null` because the plan is not saved. The signing step in this API is the saved review from `POST /v1/exit/prepare` below. | No response contains anything to sign. Create returns only `id` and `expiresAt`, and reading a watch returns its observation and notifications. |
+
+### Example 1: target planning, acting now
+
+Replace the owner with an account that holds shares in that epoch. Amounts are integer strings in raw units.
+
+```bash
+curl -sS -X POST "<BASE_URL>/v1/withdrawals/plan" \
+  -H "Content-Type: application/json" \
+  -d '{"owner":"GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF","epoch":"positions-dual-mka-v1","targetRaw":"9000000","movementBps":50}'
+```
+
+A `200` response carries `quote`, `draft`, `review`, `observedLedger`, `observedAt`, `targetRaw`, `testedCandidates` and `holdingsRaw` (`WithdrawalPlan` in `sdk/src/planning.ts`). The tested candidate is the share spend in the quote and draft; it is not a promise that the same spend still works on a later ledger. If the target cannot be met, the error body adds `reason`: `insufficient_shares`, `stale_input` or `route_unavailable`.
+
+To go ahead, send the returned `draft` to `POST /v1/exit/prepare`. The draft already has the `environment`, `epoch`, `revision` and `intent` fields that route takes. That response is the saved review: check it with the SDK's `verifyReview`, then sign its `transactionXdr` in the wallet and submit as described in [API.md](API.md). Do not reuse an old plan review after time has passed; plan or prepare again so the quote, ledger bounds and account sequence are fresh.
+
+### Example 2: condition watch, waiting for a minimum
+
+Generate the watch key once and keep it private. It is 32 random bytes as 64 lowercase hexadecimal characters, sent only in the `X-Watch-Key` header.
+
+```bash
+export WATCH_KEY="$(openssl rand -hex 32)"
+curl -sS -X POST "<BASE_URL>/v1/watches" \
+  -H "Content-Type: application/json" \
+  -H "X-Watch-Key: $WATCH_KEY" \
+  -d '{"owner":"GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF","epoch":"positions-dual-mka-v1","kind":"exit","sharesRaw":"10000000","minimumRaw":"9000000","movementBps":50}'
+```
+
+A `200` response is only `{"id":"<WATCH_ID>","expiresAt":"..."}`. Nothing in it can be signed, and creating the watch does not reserve liquidity or authorise a transaction. Read it back with `GET /v1/watches/<WATCH_ID>` and the same header. The observation is `met`, `unmet` or `unknown`, with `checkedAt` and, when a quote was read, `ledger` and `estimatedRaw`.
+
+When a watch reads `met`, that only says the check at that ledger met `minimumRaw`. Start again from current state: run target planning if you still want a receiving target, or prepare the exit, verify the saved review, and only then ask the wallet to sign. A notification by itself never signs or submits anything.
+
+These two examples are checked against the route validators in `src/exit-tools-docs.test.ts`, which sends both payloads through the real routes with a stubbed provider and store. They have not been reproduced against live testnet with a funded owner, so the amounts above are shape examples, not observed quotes.
+
 ## Migration policy
 
 `DeploymentBundle.migration` binds destination identity, asset routes and display metadata. Its profile hash encodes the source route and destination configuration. `ExitIntent.migration` supplies conversion inputs, deposit minima and minimum destination shares. The contract invocation encodes a distinct `MigrationIntent` and invokes `execute_migration`; ordinary exits retain `execute_exit` and their original ABI.
