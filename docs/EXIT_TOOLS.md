@@ -34,13 +34,13 @@ Every watch request requires `X-Watch-Key`, a client-generated 32-byte random ca
 
 Pick by what you already know. Target planning answers "how many shares do I need to spend to receive at least this much, right now?" A condition watch answers "tell me later if spending these fixed shares would receive at least this much."
 
-|                         | Target planning (`POST /v1/withdrawals/plan`)                                                                 | Condition watch (`POST /v1/watches`)                                                                 |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| You fix                 | `targetRaw`, the receiving amount you want                                                                     | `sharesRaw`, the shares you are willing to spend, and `minimumRaw`, the least you will accept       |
-| You get back            | A tested share quantity with its quote, draft and preflight review, in the same response                       | A watch `id` and `expiresAt` now, then an observation and notifications when you read the watch     |
-| Timing                  | One immediate check against current state. Nothing is stored for later.                                        | Stored for seven days and checked again over time. The minimum scheduling interval is 60 seconds; it is not a delivery SLA. |
-| Epoch                   | A non-migration epoch. `planWithdrawal` in `sdk/src/planning.ts` rejects a migration bundle.                   | `kind: "exit"` needs a non-migration epoch. `kind: "migration"` needs a migration epoch, and `minimumRaw` is then compared with destination shares. |
-| Wallet signing          | The response contains `review.transactionXdr`, an unsigned envelope, with `review.reviewId: null` because the plan is not saved. The signing step in this API is the saved review from `POST /v1/exit/prepare` below. | No response contains anything to sign. Create returns only `id` and `expiresAt`, and reading a watch returns its observation and notifications. |
+|  | Target planning (`POST /v1/withdrawals/plan`) | Condition watch (`POST /v1/watches`) |
+| --- | --- | --- |
+| You fix | `targetRaw`, the receiving amount you want | `sharesRaw`, the shares you are willing to spend, and `minimumRaw`, the least you will accept |
+| You get back | A tested share quantity with its quote, draft and preflight review, in the same response | A watch `id` and `expiresAt` now, then an observation and notifications when you read the watch |
+| Timing | One immediate check against current state. Nothing is stored for later. | Stored for seven days and checked again over time. The minimum scheduling interval is 60 seconds; it is not a delivery SLA. |
+| Epoch | A non-migration epoch. `planWithdrawal` in `sdk/src/planning.ts` rejects a migration bundle. | `kind: "exit"` needs a non-migration epoch. `kind: "migration"` needs a migration epoch, and `minimumRaw` is then compared with destination shares. |
+| Wallet signing | The response contains `review.transactionXdr`, an unsigned envelope, with `review.reviewId: null` because the plan is not saved. The signing step in this API is the saved review from `POST /v1/exit/prepare` below. | No response contains anything to sign. Create returns only `id` and `expiresAt`, and reading a watch returns its observation and notifications. |
 
 ### Example 1: target planning, acting now
 
