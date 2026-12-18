@@ -90,11 +90,11 @@ export function exitToolPaths() {
       responses: {
         "200": {
           description:
-            "Observed result; unknown data is never an executable guarantee",
+            "Advisory simulation result only. It is not a transaction, receipt, authorization or guarantee that a later ledger will produce the same result.",
         },
         "422": {
           description:
-            "Unsupported route, invalid positive amount or rejected preflight",
+            "Unsupported route, invalid positive amount or rejected preflight; no transaction was submitted.",
         },
         "503": { description: "Provider unavailable" },
       },
@@ -120,10 +120,79 @@ export function exitToolPaths() {
       "Test a supported position's complete withdrawal",
       common,
     ),
-    "/v1/withdrawals/plan": post(
-      "Find a tested share spend for a receiving target",
-      common.extend({ targetRaw: amountSchema }),
-    ),
+    "/v1/withdrawals/plan": {
+      ...post(
+        "Find a tested share spend for a receiving target (read-only advisory; does not submit a transaction)",
+        common.extend({ targetRaw: amountSchema }),
+      ),
+      post: {
+        ...post(
+          "Find a tested share spend for a receiving target (read-only advisory; does not submit a transaction)",
+          common.extend({ targetRaw: amountSchema }),
+        ).post,
+        responses: {
+          ...post(
+            "Find a tested share spend for a receiving target (read-only advisory; does not submit a transaction)",
+            common.extend({ targetRaw: amountSchema }),
+          ).post.responses,
+          "200": {
+            description:
+              "Available target plan. The quote, draft and unsigned review are advisory preflight artifacts, not a signed transaction, submitted transaction or receipt.",
+            content: {
+              "application/json": {
+                examples: {
+                  availableTarget: {
+                    summary: "Target can be met by a tested share spend",
+                    value: {
+                      observedLedger: 123456,
+                      observedAt: "2026-12-18T12:00:00.000Z",
+                      targetRaw: "9000000",
+                      testedCandidates: 2,
+                      holdingsRaw: "20000000",
+                      quote: { sharesRaw: "10000000", receiveRaw: "9500000", ledger: 123456 },
+                      draft: { environment: "testnet", epoch: "example-epoch", intent: { shares: "10000000", min_receive: "9000000" } },
+                      review: { preparedLedger: 123456, expectedReceiveRaw: "9500000", transactionXdr: "<unsigned-envelope>" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            description: "The requested target is unreachable or the request is invalid; no transaction was submitted.",
+            content: {
+              "application/json": {
+                examples: {
+                  unreachableTarget: {
+                    summary: "Available shares cannot meet the requested target",
+                    value: {
+                      code: "TargetUnavailable",
+                      copyKey: "plan.unavailable",
+                      retryable: false,
+                      requestId: "req-example",
+                      reason: "insufficient_shares"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            description: "Provider unavailable; no transaction was submitted.",
+            content: {
+              "application/json": {
+                examples: {
+                  providerUnavailable: {
+                    summary: "Preflight could not be evaluated",
+                    value: { code: "Unavailable", copyKey: "service.unavailable", retryable: true, requestId: "req-example", reason: "route_unavailable" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/migrations/quote": post(
       "Simulate a bounded partial cross-asset migration",
       common.extend({ sharesRaw: amountSchema }),
@@ -166,7 +235,50 @@ export function exitToolPaths() {
         summary: "Read a watch and its notifications",
         parameters: headers,
         responses: {
-          "200": { description: "Private watch state" },
+          "200": {
+            description: "Private watch state. A null observation means the watch has not yet been evaluated; it is not evidence that the condition is met.",
+            content: {
+              "application/json": {
+                examples: {
+                  unevaluated: {
+                    summary: "Watch created but not yet evaluated",
+                    value: {
+                      watch: {
+                        id: "00000000-0000-4000-8000-000000000001",
+                        owner: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+                        epoch: "example-epoch",
+                        kind: "exit",
+                        shares_raw: "10000000",
+                        minimum_raw: "9000000",
+                        movement_bps: 50,
+                        observation: null
+                      },
+                      notifications: [],
+                      nextPollMs: 5000
+                    }
+                  },
+                  evaluatedMet: {
+                    summary: "A point-in-time condition observation",
+                    value: {
+                      watch: {
+                        id: "00000000-0000-4000-8000-000000000001",
+                        observation: {
+                          state: "met",
+                          checkedAt: "2026-12-18T12:00:00.000Z",
+                          reason: "FullFlowTested",
+                          ledger: 123456,
+                          estimatedRaw: "9500000",
+                          minimumRaw: "9000000"
+                        }
+                      },
+                      notifications: [],
+                      nextPollMs: 60000
+                    }
+                  }
+                }
+              }
+            }
+          },
           "404": { description: "Missing, expired or incorrect capability" },
         },
       },
