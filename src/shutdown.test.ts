@@ -21,6 +21,7 @@ function fixture(task: () => Promise<unknown>) {
   const shutdown = createShutdown({
     stop: () => {
       stopping = true;
+      jobs.stop();
     },
     settle: jobs.settle,
     closeApp: async () => {
@@ -50,17 +51,18 @@ it("closes the pool only after in-flight database work has finished", async () =
   expect(events).toEqual(["worker done", "app closed", "pool end"]);
 });
 
-it("drains a sleeping scheduled window within one interval and starts no new round", async () => {
+it("wakes a sleeping scheduled window on shutdown and starts no new round", async () => {
   vi.useFakeTimers();
   const task = vi.fn(async () => {});
   const { events, jobs, shutdown } = fixture(task);
   void jobs.runWindow();
   await vi.advanceTimersByTimeAsync(0);
   const done = shutdown();
-  await vi.advanceTimersByTimeAsync(14_999);
-  expect(events).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1);
+  // No timer advance: the stop signal ends the between-rounds pause, so
+  // shutdown does not wait out the remaining 15 seconds.
   await done;
   expect(task).toHaveBeenCalledTimes(1);
   expect(events).toEqual(["app closed", "pool end"]);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(task).toHaveBeenCalledTimes(1);
 });

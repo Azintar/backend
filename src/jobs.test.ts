@@ -84,3 +84,38 @@ it("bounds background work and shares an active window across requests", async (
   await vi.advanceTimersByTimeAsync(60000);
   expect(task).toHaveBeenCalledTimes(4);
 });
+
+it("drains the started round after stop and starts no new round", async () => {
+  vi.useFakeTimers();
+  let release!: () => void;
+  const task = vi
+    .fn<() => Promise<void>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValue(undefined);
+  const runner = createJobRunner([task]);
+  const first = runner.runWindow(),
+    second = runner.runWindow();
+  expect(second).toBe(first);
+  expect(runner.runOnce()).not.toBe(first);
+  expect(task).toHaveBeenCalledTimes(1);
+  runner.stop();
+  runner.stop();
+  let settled = false;
+  const settling = runner.settle().then(() => {
+    settled = true;
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toBe(false);
+  release();
+  await Promise.all([first, settling]);
+  expect(settled).toBe(true);
+  await vi.advanceTimersByTimeAsync(60000);
+  await runner.runOnce();
+  await runner.runWindow();
+  expect(task).toHaveBeenCalledTimes(1);
+});

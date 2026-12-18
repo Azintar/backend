@@ -8,9 +8,12 @@ export function createJobRunner(
 ) {
   let active: Promise<void> | undefined;
   let window: Promise<void> | undefined;
+  let stopped = false;
+  let wake: (() => void) | undefined;
+  const canStart = () => !stopped && enabled();
   function runOnce(): Promise<void> {
     if (active) return active;
-    if (!enabled()) return Promise.resolve();
+    if (!canStart()) return Promise.resolve();
     active = (async () => {
       const results = await Promise.allSettled(tasks.map((task) => task()));
       const failed = results.find((result) => result.status === "rejected");
@@ -20,12 +23,27 @@ export function createJobRunner(
     });
     return active;
   }
+  function pauseBetweenRounds(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        wake = undefined;
+        resolve();
+      }, 15000);
+      wake = () => {
+        clearTimeout(timer);
+        wake = undefined;
+        resolve();
+      };
+    });
+  }
   function runWindow(): Promise<void> {
     if (window) return window;
     window = (async () => {
-      for (let round = 0; round < 4 && enabled(); round++) {
-        if (round)
-          await new Promise<void>((resolve) => setTimeout(resolve, 15000));
+      for (let round = 0; round < 4 && canStart(); round++) {
+        if (round) {
+          await pauseBetweenRounds();
+          if (!canStart()) break;
+        }
         await runOnce();
       }
     })().finally(() => {
@@ -33,9 +51,18 @@ export function createJobRunner(
     });
     return window;
   }
+  // Shutdown signal: no new round starts after this, a round that already
+  // started still runs to the end, and a window sleeping between rounds
+  // wakes at once instead of holding shutdown for the rest of the pause.
+  function stop(): void {
+    if (stopped) return;
+    stopped = true;
+    wake?.();
+  }
   return {
     runOnce,
     runWindow,
+    stop,
     settle: async () => {
       await Promise.allSettled([active, window]);
     },
