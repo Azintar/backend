@@ -116,6 +116,7 @@ if (!hosted)
 export const shutdown = createShutdown({
   stop: () => {
     stopping = true;
+    jobs.stop();
     clearInterval(timer);
     clearInterval(prune);
   },
