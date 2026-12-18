@@ -267,9 +267,13 @@ export class Store {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // Oldest due retry first. Equal due times go to the older pending
+      // hash, so a fresh row cannot jump a same-time older row by chance.
+      // A checked row is rescheduled by update(), which sends it behind
+      // every row that was already due, so each eligible row gets a turn.
       const row = (
         await client.query(
-          `SELECT a.*,p.encrypted FROM attempts a LEFT JOIN signed_payloads p ON p.environment=a.environment AND p.tx_hash=a.tx_hash AND p.expires_at>now() LEFT JOIN worker_leases l ON l.environment=a.environment AND l.tx_hash=a.tx_hash WHERE a.state NOT IN ('succeeded','failed') AND a.next_check_at<=now() AND (l.lease_until IS NULL OR l.lease_until<=now()) ORDER BY a.next_check_at FOR UPDATE OF a SKIP LOCKED LIMIT 1`,
+          `SELECT a.*,p.encrypted FROM attempts a LEFT JOIN signed_payloads p ON p.environment=a.environment AND p.tx_hash=a.tx_hash AND p.expires_at>now() LEFT JOIN worker_leases l ON l.environment=a.environment AND l.tx_hash=a.tx_hash WHERE a.state NOT IN ('succeeded','failed') AND a.next_check_at<=now() AND (l.lease_until IS NULL OR l.lease_until<=now()) ORDER BY a.next_check_at, a.created_at, a.environment, a.tx_hash FOR UPDATE OF a SKIP LOCKED LIMIT 1`,
         )
       ).rows[0] as AttemptRow | undefined;
       // The joined lease can come from an older statement snapshot. Claim the
