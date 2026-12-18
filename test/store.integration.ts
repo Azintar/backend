@@ -942,3 +942,131 @@ describe("aggregate queue depth", () => {
       expect(serialized).not.toContain(hidden);
   });
 });
+
+describe("retry queue fairness", () => {
+  it("gives each eligible mixed-age row a turn in bounded passes without replacing attempts or terminal evidence", async () => {
+    const leased = "1".repeat(64);
+    const terminal = "2".repeat(64);
+    const oldPending = "3".repeat(64);
+    const midUnknown = "4".repeat(64);
+    const tieOlder = "5".repeat(64);
+    const tieNewer = "6".repeat(64);
+    const fresh = "7".repeat(64);
+    const future = "8".repeat(64);
+    const terminalObservation = {
+      hash: terminal,
+      state: "succeeded",
+      ledger: 777,
+      observedAt: new Date().toISOString(),
+    };
+    // hash, state, created minutes ago, due seconds ago (negative is future)
+    const rows: [string, string, number, number][] = [
+      [leased, "pending", 240, 90],
+      [terminal, "succeeded", 300, 120],
+      [oldPending, "pending", 180, 60],
+      [midUnknown, "unknown", 60, 30],
+      [tieOlder, "pending", 120, 10],
+      [tieNewer, "recorded", 10, 10],
+      [fresh, "recorded", 2, 5],
+      [future, "recorded", 1, -60],
+    ];
+    for (const [hash, state, createdMinutesAgo, dueSecondsAgo] of rows)
+      await pool.query(
+        `INSERT INTO attempts(environment,tx_hash,epoch,signed_envelope_digest,owner,intent_id,intent_hash,state,observation,created_at,updated_at,next_check_at)
+         VALUES('testnet',$1,'e1',$1,'synthetic-owner','synthetic-intent','synthetic-intent-hash',$2,$3,
+           now()-$4::int*interval '1 minute',now()-$4::int*interval '1 minute',
+           now()-$5::int*interval '1 second')`,
+        [
+          hash,
+          state,
+          state === "succeeded" ? terminalObservation : null,
+          createdMinutesAgo,
+          dueSecondsAgo,
+        ],
+      );
+    await pool.query(
+      "INSERT INTO worker_leases(environment,tx_hash,worker_id,lease_until) VALUES('testnet',$1,$2,now()+interval '5 minutes')",
+      [leased, randomUUID()],
+    );
+
+    const workerId = randomUUID();
+    async function boundedPass(limit: number) {
+      const seen: string[] = [];
+      for (let turn = 0; turn < limit; turn++) {
+        const row = await store.claim(workerId);
+        if (!row) break;
+        seen.push(row.tx_hash);
+        // The oldest row gets an unavailable (unknown) observation and the
+        // rest stay pending. Neither outcome may create a new attempt.
+        expect(
+          await store.update(
+            row,
+            {
+              hash: row.tx_hash,
+              state: row.tx_hash === oldPending ? "unknown" : "pending",
+              observedAt: new Date().toISOString(),
+            },
+            workerId,
+          ),
+        ).toBe(true);
+      }
+      return seen;
+    }
+
+    // Oldest due first, and the older hash wins the equal due time. The
+    // leased row is skipped without blocking the rows behind it.
+    expect(await boundedPass(3)).toEqual([oldPending, midUnknown, tieOlder]);
+    // Checked rows moved behind the rows that were already due, so the
+    // remaining eligible rows get their turn before any row repeats.
+    expect(await boundedPass(3)).toEqual([tieNewer, fresh]);
+    expect(await boundedPass(3)).toEqual([]);
+
+    const after = (
+      await pool.query(
+        "SELECT tx_hash,state,version,signed_envelope_digest,observation,next_check_at>now() AS rescheduled FROM attempts ORDER BY tx_hash",
+      )
+    ).rows;
+    expect(after).toHaveLength(rows.length);
+    expect(
+      Object.fromEntries(
+        after.map(
+          (row: { tx_hash: string; signed_envelope_digest: string }) => [
+            row.tx_hash,
+            row.signed_envelope_digest,
+          ],
+        ),
+      ),
+    ).toEqual(Object.fromEntries(rows.map(([hash]) => [hash, hash])));
+    const byHash = Object.fromEntries(
+      after.map((row: { tx_hash: string }) => [row.tx_hash, row]),
+    );
+    for (const hash of [oldPending, midUnknown, tieOlder, tieNewer, fresh]) {
+      expect(byHash[hash].version).toBe("1");
+      expect(byHash[hash].rescheduled).toBe(true);
+    }
+    expect(byHash[oldPending].state).toBe("unknown");
+    expect(byHash[fresh].state).toBe("pending");
+    for (const hash of [leased, future]) expect(byHash[hash].version).toBe("0");
+    expect(byHash[terminal]).toMatchObject({
+      state: "succeeded",
+      version: "0",
+      observation: terminalObservation,
+    });
+    expect(
+      (await pool.query("SELECT count(*) FROM signed_payloads")).rows[0].count,
+    ).toBe("0");
+
+    // A late unknown observation still cannot replace terminal evidence.
+    const terminalRow = (await store.getAttempt("testnet", terminal))!;
+    expect(
+      await store.update(terminalRow, {
+        hash: terminal,
+        state: "unknown",
+        observedAt: new Date().toISOString(),
+      }),
+    ).toBe(false);
+    expect((await store.getAttempt("testnet", terminal))!.observation).toEqual(
+      terminalObservation,
+    );
+  });
+});
