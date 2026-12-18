@@ -31,3 +31,29 @@ it("exposes all withdrawal planning, migration quote and watch routes in OpenAPI
     required: ["notification"],
   });
 });
+
+
+it("documents available and unreachable target outcomes as advisory examples", () => {
+  const plan = exitToolPaths()["/v1/withdrawals/plan"].post.responses;
+  expect(plan["200"].content["application/json"].examples.availableTarget.value).toMatchObject({
+    targetRaw: "9000000",
+    review: { transactionXdr: "<unsigned-envelope>" },
+  });
+  expect(plan["200"].description).toMatch(/not a signed transaction/i);
+  expect(plan["422"].content["application/json"].examples.unreachableTarget.value).toMatchObject({
+    reason: "insufficient_shares",
+    retryable: false,
+  });
+});
+
+it("documents a watch before its first evaluation separately from a met observation", () => {
+  const response = exitToolPaths()["/v1/watches/{id}"].get.responses["200"];
+  const examples = response.content["application/json"].examples;
+  expect(examples.unevaluated.value.watch.observation).toBeNull();
+  expect(examples.evaluatedMet.value.watch.observation).toMatchObject({
+    state: "met",
+    estimatedRaw: "9500000",
+    minimumRaw: "9000000",
+  });
+  expect(response.description).toMatch(/not evidence that the condition is met/i);
+});
