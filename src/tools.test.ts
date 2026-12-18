@@ -34,7 +34,7 @@ it("exposes all withdrawal planning, migration quote and watch routes in OpenAPI
 
 
 it("documents available and unreachable target outcomes as advisory examples", () => {
-  const plan = exitToolPaths()["/v1/withdrawals/plan"].post.responses;
+  const plan = (exitToolPaths() as any)["/v1/withdrawals/plan"].post.responses;
   expect(plan["200"].content["application/json"].examples.availableTarget.value).toMatchObject({
     targetRaw: "9000000",
     review: { transactionXdr: "<unsigned-envelope>" },
@@ -47,7 +47,7 @@ it("documents available and unreachable target outcomes as advisory examples", (
 });
 
 it("documents a watch before its first evaluation separately from a met observation", () => {
-  const response = exitToolPaths()["/v1/watches/{id}"].get.responses["200"];
+  const response = (exitToolPaths() as any)["/v1/watches/{id}"].get.responses["200"];
   const examples = response.content["application/json"].examples;
   expect(examples.unevaluated.value.watch.observation).toBeNull();
   expect(examples.evaluatedMet.value.watch.observation).toMatchObject({
